@@ -2,7 +2,9 @@
 
 The root module and `telemetry` are versioned independently.
 
-## [Unreleased]
+## [telemetry 0.1.1] - 2026-12-06
+
+Released as `telemetry/v0.1.1`. The root module is unchanged.
 
 ### Changed
 
