@@ -2,6 +2,12 @@
 
 The root module and `telemetry` are versioned independently.
 
+## [Unreleased]
+
+### Changed
+
+- `telemetry`: requires golang.org/x/net 0.63.0 and genproto 2026-12-02, the versions `trans` uses.
+
 ## [0.1.0] - 2026-12-06
 
 First release.
