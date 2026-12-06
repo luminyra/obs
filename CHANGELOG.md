@@ -1,0 +1,28 @@
+# Changelog
+
+The root module and `telemetry` are versioned independently.
+
+## [0.1.0] - 2026-12-06
+
+First release.
+
+### Added
+
+- `obs.LogMiddleware`, `obs.NewHandler` and `obs.AttrFunc`: a standard-library
+  `slog` middleware that adds attributes taken from the record's context.
+  Attributes the caller sets at the top level win over context attributes with
+  the same key, so records never contain duplicate keys.
+- `telemetry.New` with configurable OpenTelemetry tracer, meter and propagator
+  (W3C Trace Context and Baggage by default); the zero `Instruments` and nil
+  options fall back to the same defaults.
+- `telemetry.LogMiddleware` and `telemetry.TraceLogAttrs`, which record
+  `trace_id` and `span_id` for valid span contexts, including unsampled traces.
+- HTTP server and client instrumentation (`Instruments.HTTP`,
+  `HTTPTransport`, `SetHTTPRoute`, which also works for routers mounted under a
+  ServeMux prefix) and gRPC stats handlers and options
+  (`GRPCServerOption`, `GRPCDialOption`).
+- `Instruments.Propagator`, for libraries such as trans that carry the trace
+  across their own boundary.
+- Runnable tenant, trace-context and HTTP-to-gRPC examples, godoc examples, a
+  `testing/slogtest` conformance test and benchmarks.
+- Requires Go 1.27 or later.
