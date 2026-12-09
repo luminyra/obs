@@ -4,6 +4,12 @@ The root module and `telemetry` are versioned independently.
 
 ## [Unreleased]
 
+Planned as `telemetry/v0.3.0`.
+
+### Added
+
+- `Instruments.CaskHook` traces cask statements and records database operation duration using OpenTelemetry database semantic conventions.
+
 ## [telemetry 0.2.0] - 2026-12-09
 
 Released as `telemetry/v0.2.0`.
