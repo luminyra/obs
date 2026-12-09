@@ -2,7 +2,10 @@ package obs_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 
 	"github.com/luminyra/obs"
@@ -52,4 +55,25 @@ func ExampleNewHandler() {
 	logger.InfoContext(ctx, "impersonating", "tenant", "globex")
 	// Output:
 	// level=INFO msg=impersonating tenant=globex
+}
+
+func ExampleNewHandler_orderRequest() {
+	logger := slog.New(obs.NewHandler(textHandler(), tenantAttrs))
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /orders", func(w http.ResponseWriter, r *http.Request) {
+		logger.InfoContext(r.Context(), "order received", "order_id", 42)
+		logger.InfoContext(r.Context(), "acting for another tenant", "tenant", "globex")
+		w.WriteHeader(http.StatusCreated)
+	})
+
+	// The authentication middleware has already identified the tenant.
+	ctx := context.WithValue(context.Background(), tenantKey{}, "acme")
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/orders", nil)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, req)
+	fmt.Println(response.Code)
+	// Output:
+	// level=INFO msg="order received" order_id=42 tenant=acme
+	// level=INFO msg="acting for another tenant" tenant=globex
+	// 201
 }
