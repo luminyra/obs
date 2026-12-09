@@ -1,0 +1,107 @@
+package telemetry
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/luminyra/cask"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"go.opentelemetry.io/otel/semconv/v1.45.0/dbconv"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const caskScope = "github.com/luminyra/obs/telemetry/cask"
+
+// CaskHook traces and measures cask statements with the database semantic
+// conventions. The span includes SQL text as supplied by cask. The duration
+// histogram omits SQL text.
+func (ins *Instruments) CaskHook() cask.Hook {
+	tracer := ins.tracerProvider().Tracer(caskScope)
+	duration, err := dbconv.NewClientOperationDuration(ins.meterProvider().Meter(caskScope))
+	if err != nil {
+		otel.Handle(err)
+	}
+	return func(ctx context.Context, stmt cask.Statement) (context.Context, func(error)) {
+		op := databaseOperation(stmt)
+		attrs := []attribute.KeyValue{semconv.DBSystemNameKey.String(stmt.System), semconv.DBOperationName(op)}
+		if stmt.Table != "" {
+			attrs = append(attrs, semconv.DBCollectionName(stmt.Table))
+		}
+		if stmt.Rows > 0 {
+			attrs = append(attrs, semconv.DBOperationBatchSize(stmt.Rows))
+		}
+		ctx, span := tracer.Start(ctx, operationName(op, stmt.Table), trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+		if stmt.SQL != "" {
+			span.SetAttributes(semconv.DBQueryText(stmt.SQL))
+		}
+		start := time.Now()
+		return ctx, func(err error) {
+			if err != nil {
+				kind := semconv.ErrorTypeKey.String(reflect.TypeOf(err).String())
+				attrs = append(attrs, kind)
+				span.SetStatus(codes.Error, "")
+				span.SetAttributes(kind)
+			}
+			duration.Float64Histogram.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attrs...))
+			span.End()
+		}
+	}
+}
+
+func databaseOperation(stmt cask.Statement) string {
+	switch stmt.Op {
+	case "begin", "commit", "rollback", "migrate":
+		return strings.ToUpper(stmt.Op)
+	}
+	sql := strings.TrimSpace(stmt.SQL)
+	for {
+		switch {
+		case strings.HasPrefix(sql, "--"), strings.HasPrefix(sql, "#"):
+			if end := strings.IndexAny(sql, "\r\n"); end >= 0 {
+				sql = sql[end:]
+			} else {
+				sql = ""
+			}
+		case strings.HasPrefix(sql, "/*"):
+			sql = afterSQLComment(sql[2:], stmt.System == "postgresql")
+		default:
+			i := strings.IndexFunc(sql, func(r rune) bool {
+				return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+			})
+			if i > 0 {
+				return strings.ToUpper(sql[:i])
+			}
+			if i < 0 && sql != "" {
+				return strings.ToUpper(sql)
+			}
+			return strings.ToUpper(stmt.Op)
+		}
+		sql = strings.TrimSpace(sql)
+	}
+}
+
+func afterSQLComment(sql string, nested bool) string {
+	depth := 1
+	for i := 0; i+1 < len(sql); i++ {
+		switch sql[i : i+2] {
+		case "/*":
+			if nested {
+				depth++
+				i++
+			}
+		case "*/":
+			depth--
+			if depth == 0 {
+				return sql[i+2:]
+			}
+			i++
+		}
+	}
+	return ""
+}
