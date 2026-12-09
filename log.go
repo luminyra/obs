@@ -2,8 +2,11 @@ package obs
 
 import (
 	"context"
+	"iter"
 	"log/slog"
 	"slices"
+
+	"github.com/luminyra/coll"
 )
 
 // An AttrFunc returns the attributes that ctx carries, such as a tenant or
@@ -63,14 +66,12 @@ func (h *logHandler) Handle(ctx context.Context, record slog.Record) error {
 		// always receive a usable context.
 		attrCtx = context.Background()
 	}
-	var added []slog.Attr
-	for _, fn := range h.attrs {
-		for _, a := range fn(attrCtx) {
-			if !h.taken(a.Key, added, record) {
-				added = append(added, a)
-			}
-		}
-	}
+	contextAttrs := coll.From(h.attrs).FlatMap(func(fn AttrFunc) iter.Seq[slog.Attr] {
+		return slices.Values(fn(attrCtx))
+	}).UniqBy(func(a slog.Attr) string { return a.Key })
+	added := slices.Collect(contextAttrs.Filter(func(a slog.Attr) bool {
+		return !h.taken(a.Key, record)
+	}).Iter())
 	if len(added) == 0 {
 		return h.next.Handle(ctx, record)
 	}
@@ -87,8 +88,8 @@ func (h *logHandler) Handle(ctx context.Context, record slog.Record) error {
 }
 
 // taken reports whether key is already used at the top level of the output.
-func (h *logHandler) taken(key string, added []slog.Attr, record slog.Record) bool {
-	if slices.Contains(h.keys, key) || slices.ContainsFunc(added, func(a slog.Attr) bool { return a.Key == key }) {
+func (h *logHandler) taken(key string, record slog.Record) bool {
+	if slices.Contains(h.keys, key) {
 		return true
 	}
 	if len(h.replay) != 0 {
@@ -110,10 +111,8 @@ func (h *logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	if len(h.replay) == 0 {
 		c.next = h.next.WithAttrs(attrs)
 		c.root = c.next
-		c.keys = slices.Clip(h.keys)
-		for _, a := range attrs {
-			c.keys = append(c.keys, a.Key)
-		}
+		keys := coll.From(attrs).Map(func(a slog.Attr) string { return a.Key })
+		c.keys = slices.AppendSeq(slices.Clip(h.keys), keys.Iter())
 	} else {
 		// Bind LogValuers once; replay must use the same values as c.next.
 		bound := resolveAttrs(attrs)
