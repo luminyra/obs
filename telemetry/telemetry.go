@@ -1,4 +1,4 @@
-// Package telemetry instruments HTTP and gRPC with OpenTelemetry traces and
+// Package telemetry instruments HTTP, gRPC and dove with OpenTelemetry traces and
 // metrics, and correlates slog records with the current span. The
 // application configures the SDK and its exporters, passes providers to
 // [New], and owns their shutdown.
@@ -11,7 +11,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Instruments adds tracing and metrics to HTTP and gRPC with one set of
+// Instruments adds tracing and metrics to HTTP, gRPC and dove with one set of
 // providers. It is safe for concurrent use. The zero value behaves like
 // New() with no options, except that it reads the global providers each
 // time an instrument is created rather than once.
@@ -81,7 +81,7 @@ func (ins *Instruments) meterProvider() metric.MeterProvider {
 // trace context with. Use it where another library carries the trace across
 // a boundary, so that it follows the same configuration as [WithPropagator]:
 //
-//	opts.Propagate = func(ctx context.Context, md trans.MetadataCarrier) {
+//	opts.Propagate = func(ctx context.Context, md rpc.MetadataCarrier) {
 //		ins.Propagator().Inject(ctx, md)
 //	}
 func (ins *Instruments) Propagator() propagation.TextMapPropagator {

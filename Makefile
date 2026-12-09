@@ -1,7 +1,7 @@
 # Development tasks. Run `make` or `make help` to list them.
 #
 # The repository holds two modules: the root module and telemetry.
-# Targets run in each with GOWORK=off against the dependencies in its go.mod.
+# Set GOWORK to the development workspace to include local dependency versions.
 
 GO    ?= go
 BENCH ?= .
@@ -30,8 +30,14 @@ fmt: ## Format all Go files
 fmt-check: ## Fail if a Go file is not formatted
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not formatted (run make fmt):"; echo "$$files"; exit 1; fi
 
+ifeq ($(GOWORK),off)
+TIDY = $(GO) mod tidy -diff
+else
+TIDY = python3 "$(CURDIR)/scripts/check-tidy.py" "$(GO)"
+endif
+
 tidy: ## Fail if a go.mod or go.sum needs tidying
-	$(call in_modules,$(GO) mod tidy -diff;)
+	$(call in_modules,$(TIDY);)
 
 vet: ## Run go vet
 	$(call in_modules,$(GO) vet ./...;)
@@ -58,12 +64,13 @@ cover: ## Fail if a module's statement coverage is below COVER_MIN
 bench: ## Run benchmarks (BENCH=regexp, COUNT=runs) and save them to bench.txt
 	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(COUNT) ./... > bench.txt && cat bench.txt
 
-examples: ## Run the public examples and the programs under examples/
+examples: ## Check package examples and run the gateway
 	$(call in_modules,$(GO) test -v -count=1 -run='^Example' ./... | grep -v '^=== RUN';)
-	$(GO) run ./examples/tenant
-	cd telemetry && $(GO) run ./examples/traceid && $(GO) run ./examples/gateway
+ifneq ($(filter telemetry,$(MODULES)),)
+	cd telemetry && $(GO) run ./examples/gateway
+endif
 
-check: fmt-check tidy vet cover ## Run the same checks as CI
+check: fmt-check tidy vet cover examples ## Run the same checks as CI
 
 clean: ## Remove files created by bench
 	rm -f coverage.out bench.txt
