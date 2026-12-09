@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/luminyra/dove"
 	"github.com/luminyra/obs"
 	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel/baggage"
@@ -74,7 +75,7 @@ func ExampleInstruments_Propagator() {
 	bag, _ := baggage.New(tenant)
 	ctx = baggage.ContextWithBaggage(ctx, bag)
 
-	// A carrier of another library, such as trans.MetadataCarrier, receives
+	// A carrier of another library, such as rpc.MetadataCarrier, receives
 	// the same fields that the HTTP and gRPC instrumentation send.
 	carrier := propagation.MapCarrier{}
 	ins.Propagator().Inject(ctx, carrier)
@@ -127,14 +128,52 @@ func ExampleSetHTTPRoute() {
 
 	// A router mounted under a ServeMux prefix reports its own route.
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		telemetry.SetHTTPRoute(r, "/api/users/{id}")
+		telemetry.SetHTTPRoute(r, "/api/orders/{id}")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api)
 
-	ins.HTTP(mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/users/7", nil))
+	ins.HTTP(mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/orders/7", nil))
 	fmt.Println(spans.Ended()[0].Name())
 	// Output:
-	// GET /api/users/{id}
+	// GET /api/orders/{id}
+}
+
+func ExampleInstruments_DoveMiddleware() {
+	ctx := context.Background()
+	spans := tracetest.NewSpanRecorder()
+	traces := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	defer traces.Shutdown(ctx)
+	ins := telemetry.New(telemetry.WithTracerProvider(traces))
+
+	broker := dove.NewMemory()
+	defer broker.Close()
+	source, err := broker.Subscribe("orders.created", "payments")
+	if err != nil {
+		panic(err)
+	}
+	processed := make(chan struct{})
+	consumer := dove.NewConsumer(source, func(context.Context, dove.Message) error {
+		close(processed)
+		return nil
+	}, dove.ConsumerConfig{Middleware: []dove.Middleware{ins.DoveMiddleware()}})
+	if err := consumer.Start(ctx); err != nil {
+		panic(err)
+	}
+	publisher := ins.DovePublisher(broker)
+	if err := publisher.Publish(ctx, dove.Message{Topic: "orders.created", ID: "order-7"}); err != nil {
+		panic(err)
+	}
+	<-processed
+	if err := consumer.Shutdown(ctx); err != nil {
+		panic(err)
+	}
+
+	for _, span := range spans.Ended() {
+		fmt.Println(span.Name(), span.Parent().IsRemote())
+	}
+	// Unordered output:
+	// send orders.created false
+	// process orders.created true
 }

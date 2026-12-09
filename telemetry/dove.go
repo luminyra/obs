@@ -1,0 +1,231 @@
+package telemetry
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/luminyra/dove"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/propagation"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"go.opentelemetry.io/otel/semconv/v1.45.0/messagingconv"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const doveScope = "github.com/luminyra/obs/telemetry/dove"
+
+// DovePublisher traces each Publish call and injects its producer context into
+// every message. It preserves the batch, caller-owned headers and the wrapped
+// publisher's AtomicPublisher capability. A nil publisher returns nil.
+func (ins *Instruments) DovePublisher(p dove.Publisher) dove.Publisher {
+	if p == nil {
+		return nil
+	}
+	wrapped := &dovePublisher{p: p, tracer: ins.tracerProvider().Tracer(doveScope), propagator: ins.textMapPropagator(), system: publisherSystem(p)}
+	if atomic, ok := p.(dove.AtomicPublisher); ok {
+		return &atomicDovePublisher{wrapped, atomic}
+	}
+	return wrapped
+}
+
+type dovePublisher struct {
+	p          dove.Publisher
+	tracer     trace.Tracer
+	propagator propagation.TextMapPropagator
+	system     string
+}
+
+func publisherSystem(p dove.Publisher) string {
+	if _, ok := p.(*dove.Memory); ok {
+		return "memory"
+	}
+	t := reflect.TypeOf(p)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	// Keep transport SDKs out of telemetry's dependency tree. An arbitrary
+	// wrapper or SQL outbox need not identify a particular destination broker.
+	switch t.PkgPath() {
+	case "github.com/luminyra/dove/nats":
+		return "nats"
+	default:
+		return ""
+	}
+}
+
+// Publish starts a producer span and forwards the entire input batch once.
+func (p *dovePublisher) Publish(ctx context.Context, msgs ...dove.Message) error {
+	return p.send(ctx, p.p.Publish, msgs)
+}
+
+type atomicDovePublisher struct {
+	*dovePublisher
+	atomic dove.AtomicPublisher
+}
+
+// PublishAtomic forwards all messages in one call to the wrapped atomic publisher.
+func (p *atomicDovePublisher) PublishAtomic(ctx context.Context, msgs ...dove.Message) error {
+	return p.send(ctx, p.atomic.PublishAtomic, msgs)
+}
+
+func (p *dovePublisher) send(ctx context.Context, publish func(context.Context, ...dove.Message) error, msgs []dove.Message) (err error) {
+	var topic string
+	if len(msgs) > 0 {
+		topic = msgs[0].Topic
+		for _, msg := range msgs[1:] {
+			if msg.Topic != topic {
+				topic = ""
+				break
+			}
+		}
+	}
+	attrs := messageAttrs("send", topic, p.system)
+	if len(msgs) > 1 {
+		attrs = append(attrs, semconv.MessagingBatchMessageCount(len(msgs)))
+	} else if len(msgs) == 1 && msgs[0].ID != "" {
+		attrs = append(attrs, semconv.MessagingMessageID(msgs[0].ID))
+	}
+	ctx, span := p.tracer.Start(ctx, operationName("send", topic), trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(attrs...))
+	defer func() {
+		if v := recover(); v != nil {
+			endMessageSpan(span, fmt.Errorf("panic: %v", v))
+			panic(v)
+		}
+		endMessageSpan(span, err)
+	}()
+	out := slices.Clone(msgs)
+	fields := p.propagator.Fields()
+	for i := range out {
+		headers := maps.Clone(out[i].Headers)
+		if headers == nil {
+			headers = make(map[string]string)
+		}
+		// Remove stale trace state and baggage, including HTTP-canonicalized
+		// spellings, before injecting the current producer context.
+		for k := range headers {
+			for _, field := range fields {
+				if strings.EqualFold(k, field) {
+					delete(headers, k)
+					break
+				}
+			}
+		}
+		p.propagator.Inject(ctx, propagation.MapCarrier(headers))
+		out[i].Headers = headers
+	}
+	return publish(ctx, out...)
+}
+
+func operationName(op, topic string) string {
+	if topic == "" {
+		return op
+	}
+	return op + " " + topic
+}
+
+func messageAttrs(op, topic, system string) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{semconv.MessagingOperationName(op), semconv.MessagingOperationTypeKey.String(op)}
+	if topic != "" {
+		attrs = append(attrs, semconv.MessagingDestinationName(topic))
+	}
+	if system != "" {
+		attrs = append(attrs, attribute.String("messaging.system", system), semconv.MessagingSystemNameKey.String(system))
+	}
+	return attrs
+}
+
+func endMessageSpan(span trace.Span, err error) {
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		span.SetAttributes(semconv.ErrorTypeKey.String(reflect.TypeOf(err).String()))
+	}
+	span.End()
+}
+
+type messageHeaders struct{ propagation.MapCarrier }
+
+// Get accepts the canonical and lowercase propagation headers used by brokers.
+func (h messageHeaders) Get(key string) string {
+	if value, ok := h.MapCarrier[key]; ok {
+		return value
+	}
+	for k, v := range h.MapCarrier {
+		if strings.EqualFold(k, key) {
+			return v
+		}
+	}
+	return ""
+}
+
+// DoveMiddleware traces each handler invocation as a consumer span, continuing
+// the context carried in the message. It records the processing duration in
+// seconds and counts successful and failed invocations, including retries.
+func (ins *Instruments) DoveMiddleware() dove.Middleware {
+	tracer := ins.tracerProvider().Tracer(doveScope)
+	meter := ins.meterProvider().Meter(doveScope)
+	propagator := ins.textMapPropagator()
+	duration, err := messagingconv.NewProcessDuration(meter)
+	if err != nil {
+		otel.Handle(err)
+	}
+	count, err := meter.Int64Counter("messaging.process.count", metric.WithUnit("{message}"), metric.WithDescription("Number of completed message handler invocations."))
+	if err != nil {
+		otel.Handle(err)
+		count = noop.Int64Counter{}
+	}
+	return func(next dove.Handler) dove.Handler {
+		return func(ctx context.Context, msg dove.Message) (err error) {
+			remote := propagator.Extract(ctx, messageHeaders{propagation.MapCarrier(msg.Headers)})
+			info, _ := dove.FromContext(ctx)
+			attrs := messageAttrs("process", msg.Topic, info.System)
+			if info.Group != "" {
+				attrs = append(attrs, semconv.MessagingConsumerGroupName(info.Group))
+			}
+			opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attrs...)}
+			if msg.ID != "" {
+				opts = append(opts, trace.WithAttributes(semconv.MessagingMessageID(msg.ID)))
+			}
+			if info.Attempt > 0 {
+				opts = append(opts, trace.WithAttributes(attribute.Int("messaging.message.delivery_count", info.Attempt)))
+			}
+			ambient, parent := trace.SpanContextFromContext(ctx), trace.SpanContextFromContext(remote)
+			if ambient.IsValid() && parent.IsValid() && (ambient.TraceID() != parent.TraceID() || ambient.SpanID() != parent.SpanID()) {
+				opts = append(opts, trace.WithLinks(trace.LinkFromContext(ctx)))
+			}
+			ctx, span := tracer.Start(remote, operationName("process", msg.Topic), opts...)
+			start := time.Now()
+			defer func() {
+				v := recover()
+				outcome := err
+				if v != nil {
+					outcome = fmt.Errorf("panic: %v", v)
+				} else if outcome == nil {
+					outcome = ctx.Err()
+				}
+				result := "success"
+				if outcome != nil {
+					result = "error"
+				}
+				attrs = append(attrs, attribute.String("messaging.process.result", result))
+				set := attribute.NewSet(attrs...)
+				duration.RecordSet(ctx, time.Since(start).Seconds(), set)
+				count.Add(ctx, 1, metric.WithAttributeSet(set))
+				endMessageSpan(span, outcome)
+				if v != nil {
+					panic(v)
+				}
+			}()
+			return next(ctx, msg)
+		}
+	}
+}

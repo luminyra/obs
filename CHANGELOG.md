@@ -2,6 +2,19 @@
 
 The root module and `telemetry` are versioned independently.
 
+## [Unreleased]
+
+Planned versions are v0.1.1 for the root module and telemetry/v0.2.0 for telemetry.
+
+### Added
+
+- `telemetry.Instruments.DovePublisher` propagates trace context to every message in a batch and preserves atomic publishing. `DoveMiddleware` continues the producer trace and measures handler duration and outcomes.
+
+### Changed
+
+- `telemetry.DoveMiddleware` reads the messaging system, consumer group and delivery attempt from `dove.FromContext`. Consumer spans include the one-based attempt. Memory producers and consumers report the system as `memory`.
+- Use `coll` for context attributes internally. The public API and behavior are unchanged.
+
 ## [telemetry 0.1.1] - 2026-12-06
 
 Released as `telemetry/v0.1.1`. The root module is unchanged.

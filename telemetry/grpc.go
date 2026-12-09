@@ -25,7 +25,8 @@ func (ins *Instruments) GRPCDialOption() grpc.DialOption {
 
 // GRPCServerHandler returns the stats handler that records a server span and
 // metrics per RPC. Use it where server options do not apply, such as
-// trans.Options.StatsHandlers for in-process calls.
+// rpc.Options.StatsHandlers from github.com/luminyra/trans/rpc, which
+// trans/rest also applies to in-process calls.
 func (ins *Instruments) GRPCServerHandler() stats.Handler {
 	return otelgrpc.NewServerHandler(ins.grpcOptions()...)
 }

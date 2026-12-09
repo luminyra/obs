@@ -6,7 +6,7 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
 
 | Module | Use it for |
 | --- | --- |
-| `github.com/luminyra/obs` | Add context attributes, such as a tenant ID, to an existing `log/slog` handler. Standard library only. |
+| `github.com/luminyra/obs` | Add context attributes, such as a tenant ID, to an existing `log/slog` handler. Uses the standard library and Luminyra’s `coll` library. |
 | `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, and record metrics. |
 
 <p align="center">
@@ -31,15 +31,19 @@ logger := slog.New(telemetry.LogMiddleware()(slog.NewJSONHandler(os.Stdout, nil)
 logger.InfoContext(ctx, "order received", "order_id", orderID)
 ```
 
-A valid span context supplies both IDs, including when the trace is unsampled. With no valid span context the logger omits the fields. To try it with an incoming W3C `traceparent`, run [the standalone example](telemetry/examples/traceid/main.go):
+<p align="center">
+  <a href="https://images.luminyra.dev/luminyra/github/obs/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/obs/demo.webp" alt="One HTTP request passes through a gateway to gRPC. Logs, traces and metrics show how to follow it across services." width="760"></a>
+</p>
+
+A valid span context supplies both IDs, including when the trace is unsampled. With no valid span context the logger omits the fields. To try it with an incoming W3C `traceparent`, run the [trace logging example](telemetry/example_test.go):
 
 ```sh
-cd telemetry && go run ./examples/traceid
+cd telemetry && go test -run '^ExampleLogMiddleware$' -v .
 ```
 
 ### Add your own context attributes
 
-The core module works with any attribute the context carries and depends only on the standard library. Pass functions that read it; `telemetry.LogMiddleware` accepts the same functions after the trace IDs:
+The core module works with any attribute the context carries and depends only on the standard library and Luminyra foundation libraries. Pass functions that read it; `telemetry.LogMiddleware` accepts the same functions after the trace IDs:
 
 ```go
 func tenantAttrs(ctx context.Context) []slog.Attr {
@@ -52,10 +56,10 @@ func tenantAttrs(ctx context.Context) []slog.Attr {
 logger := slog.New(obs.NewHandler(slog.NewJSONHandler(os.Stdout, nil), tenantAttrs))
 ```
 
-When keys collide, the first attribute wins: one the caller sets at the top level, with `Logger.With` before any group or in the logging call, takes precedence over a context attribute, and earlier functions take precedence over later ones. [The tenant example](examples/tenant/main.go) sets the tenant in an authentication middleware and overrides it in one call:
+When keys collide, the first attribute wins: one the caller sets at the top level, with `Logger.With` before any group or in the logging call, takes precedence over a context attribute, and earlier functions take precedence over later ones. [The order request example](example_test.go) reads the authenticated tenant from the request context and overrides it in one log call:
 
 ```sh
-go run ./examples/tenant
+go test -run '^ExampleNewHandler_orderRequest$' -v .
 ```
 
 ### Start traces at an HTTP entry point
@@ -96,7 +100,7 @@ By default, `telemetry.New` uses the global tracer and meter providers and propa
 
 ### Name routes and log HTTP access
 
-With `http.ServeMux`, the matched pattern supplies the span name and `http.route` attribute. Middleware between `ins.HTTP` and the mux must pass the request on without copying it for automatic route detection. For other routers, including one mounted under a ServeMux prefix such as `/api/`, call `telemetry.SetHTTPRoute(r, "/api/users/{id}")` in the matched handler; the span and metrics then use that route instead of the prefix.
+With `http.ServeMux`, the matched pattern supplies the span name and `http.route` attribute. Middleware between `ins.HTTP` and the mux must pass the request on without copying it for automatic route detection. For other routers, including one mounted under a ServeMux prefix such as `/api/`, call `telemetry.SetHTTPRoute(r, "/api/orders/{id}")` in the matched handler; the span and metrics then use that route instead of the prefix.
 
 Place access logging inside the HTTP instrumentation so access records contain the server span. Here `sl` is [`github.com/luminyra/sl`](https://github.com/luminyra/sl); any access logger that logs with the request context works the same way:
 
@@ -113,19 +117,19 @@ cd telemetry && go run ./examples/gateway
 
 ### Instrument trans in-process calls
 
-Give [trans](https://github.com/luminyra/trans) the gRPC stats handler and the propagator of the instruments in the options shared by the gateway and its native endpoint:
+Give the native [trans/rpc](https://github.com/luminyra/trans) endpoint the gRPC stats handler, and the `trans/rest` gateway the propagator of the instruments. `rest.Mount` applies the endpoint's options to in-process calls, so browser and native calls are observed alike:
 
 ```go
-opts := trans.Options{
+endpoint := rpc.NewEndpoint(":9090", rpc.Options{
 	StatsHandlers: []stats.Handler{ins.GRPCServerHandler()},
+})
+gw := rest.Mount(endpoint, rest.Options{
 	// Make the HTTP span the parent of the in-process RPC span.
-	Propagate: func(ctx context.Context, md trans.MetadataCarrier) {
+	Propagate: func(ctx context.Context, md rpc.MetadataCarrier) {
 		ins.Propagator().Inject(ctx, md)
 	},
-}
-endpoint := trans.NewEndpoint(":9090", opts)
-gw := endpoint.Gateway()
-// Register services on gw, then mount:
+})
+// Register services on gw, then serve:
 handler := ins.HTTP(gw)
 ```
 
@@ -159,10 +163,19 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | Context attributes in logs | `obs.LogMiddleware`, `obs.NewHandler`, `obs.AttrFunc` |
 | Trace IDs in logs | `telemetry.LogMiddleware`, `telemetry.TraceLogAttrs` |
 | Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.Propagator` |
+| dove | `Instruments.DovePublisher`, `Instruments.DoveMiddleware` |
 | HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |
 
 Run `go doc -all` in either module for the full reference and `make examples` for the runnable examples.
+
+## Trace a message from publication to processing
+
+Wrap the publisher with `ins.DovePublisher(publisher)` and install `ins.DoveMiddleware()` in the consumer's middleware list. Each ordinary or atomic publish call creates one producer span and injects its context into independent copies of the message headers. A batch with several destinations omits the destination attribute. A consumer span uses the message's trace context as its parent and links any other active local span.
+
+Handler spans include the topic and message ID. Inside a dove consumer, `DoveMiddleware` reads the system, group and one-based delivery attempt from `dove.FromContext`. The built-in systems are `memory` and `nats`. Publishers that assign an ID during transport supply it to the consumer span. The processing histogram `messaging.process.duration` records seconds. The counter `messaging.process.count` counts handler invocations, including retries, with the bounded `messaging.process.result` values `success` and `error`. A panic counts as an error and propagates to the dove consumer. Message IDs and delivery attempts appear only on spans.
+
+Run the [Memory tracing example](telemetry/example_test.go) with `cd telemetry && go test -run '^ExampleInstruments_DoveMiddleware$' -v .`.
 
 ## Versioning
 
