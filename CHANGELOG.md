@@ -4,7 +4,7 @@ The root module and `telemetry` are versioned independently.
 
 ## [Unreleased]
 
-Planned versions are v0.1.1 for the root module and telemetry/v0.2.0 for telemetry.
+Planned version: `telemetry/v0.2.0`.
 
 ### Added
 
@@ -13,6 +13,13 @@ Planned versions are v0.1.1 for the root module and telemetry/v0.2.0 for telemet
 ### Changed
 
 - `telemetry.DoveMiddleware` reads the messaging system, consumer group and delivery attempt from `dove.FromContext`. Consumer spans include the one-based attempt. Memory producers and consumers report the system as `memory`.
+
+## [0.1.1] - 2026-12-09
+
+Released as `v0.1.1`. `telemetry` follows as `telemetry/v0.2.0`.
+
+### Changed
+
 - Use `coll` for context attributes internally. The public API and behavior are unchanged.
 
 ## [telemetry 0.1.1] - 2026-12-06
