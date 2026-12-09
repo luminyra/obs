@@ -2,11 +2,12 @@ package telemetry
 
 import (
 	"context"
-	"reflect"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/errs"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -20,7 +21,7 @@ const caskScope = "github.com/luminyra/obs/telemetry/cask"
 
 // CaskHook traces and measures cask statements with the database semantic
 // conventions. The span includes SQL text as supplied by cask. The duration
-// histogram omits SQL text.
+// histogram omits SQL text. A query that finds no row is not an error.
 func (ins *Instruments) CaskHook() cask.Hook {
 	tracer := ins.tracerProvider().Tracer(caskScope)
 	duration, err := dbconv.NewClientOperationDuration(ins.meterProvider().Meter(caskScope))
@@ -42,8 +43,8 @@ func (ins *Instruments) CaskHook() cask.Hook {
 		}
 		start := time.Now()
 		return ctx, func(err error) {
-			if err != nil {
-				kind := semconv.ErrorTypeKey.String(reflect.TypeOf(err).String())
+			if err != nil && !errors.Is(err, cask.ErrNotFound) {
+				kind := semconv.ErrorTypeKey.String(caskErrorType(err))
 				attrs = append(attrs, kind)
 				span.SetStatus(codes.Error, "")
 				span.SetAttributes(kind)
@@ -52,6 +53,21 @@ func (ins *Instruments) CaskHook() cask.Hook {
 			span.End()
 		}
 	}
+}
+
+// caskErrorType returns the cask error code, such as CASK_CONFLICT, or the
+// SQLSTATE reported by PostgreSQL drivers, or _OTHER.
+func caskErrorType(err error) string {
+	if code, ok := errs.Code.From(err); ok {
+		return code
+	}
+	if state, ok := errors.AsType[interface {
+		error
+		SQLState() string
+	}](err); ok && state.SQLState() != "" {
+		return state.SQLState()
+	}
+	return "_OTHER"
 }
 
 func databaseOperation(stmt cask.Statement) string {
