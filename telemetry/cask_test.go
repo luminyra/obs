@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/luminyra/cask"
+	"github.com/luminyra/errs"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -30,18 +31,23 @@ func TestCaskHook(t *testing.T) {
 	defer parent.End()
 	hook := ins.CaskHook()
 	query := "/* batch */ -- insert\ninsert INTO users (name) VALUES ($1), ($2)"
+	conflict := errs.Wrap(errors.New("duplicate key"), "cask: users: insert", errs.Code.Attr("CASK_CONFLICT"))
+	notFound := errs.Wrap(cask.ErrNotFound, "cask: users: get", errs.Code.Attr("CASK_NOT_FOUND"))
 	for _, tc := range []struct {
-		stmt cask.Statement
-		name string
-		err  error
+		stmt     cask.Statement
+		name     string
+		err      error
+		wantType string
 	}{
-		{cask.Statement{System: "postgresql", Op: "insert_all", Table: "users", SQL: query, Rows: 2}, "INSERT users", errors.New("query failed")},
-		{cask.Statement{System: "postgresql", Op: "query", Table: "users", SQL: "/* outer /* inner */ still comment */ -- line\rSELECT"}, "SELECT users", nil},
-		{cask.Statement{System: "sqlite", Op: "begin", SQL: "BEGIN IMMEDIATE"}, "BEGIN", nil},
-		{cask.Statement{System: "sqlite", Op: "commit"}, "COMMIT", nil},
-		{cask.Statement{System: "mysql", Op: "rollback"}, "ROLLBACK", nil},
-		{cask.Statement{System: "mysql", Op: "migrate", SQL: "1_create.sql"}, "MIGRATE", nil},
-		{cask.Statement{System: "mysql", Op: "exec", SQL: "# comment only"}, "EXEC", nil},
+		{cask.Statement{System: "postgresql", Op: "insert_all", Table: "users", SQL: query, Rows: 2}, "INSERT users", conflict, "CASK_CONFLICT"},
+		{cask.Statement{System: "postgresql", Op: "query", Table: "users", SQL: "/* outer /* inner */ still comment */ -- line\rSELECT"}, "SELECT users", nil, ""},
+		{cask.Statement{System: "postgresql", Op: "get", Table: "users", SQL: "SELECT 1"}, "SELECT users", notFound, ""},
+		{cask.Statement{System: "postgresql", Op: "exec", SQL: "SELECT 1/0"}, "SELECT", sqlStateError("22012"), "22012"},
+		{cask.Statement{System: "sqlite", Op: "begin", SQL: "BEGIN IMMEDIATE"}, "BEGIN", errors.New("busy"), "_OTHER"},
+		{cask.Statement{System: "sqlite", Op: "commit"}, "COMMIT", nil, ""},
+		{cask.Statement{System: "mysql", Op: "rollback"}, "ROLLBACK", nil, ""},
+		{cask.Statement{System: "mysql", Op: "migrate", SQL: "1_create.sql"}, "MIGRATE", nil, ""},
+		{cask.Statement{System: "mysql", Op: "exec", SQL: "# comment only"}, "EXEC", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			callCtx, done := hook(ctx, tc.stmt)
@@ -59,11 +65,11 @@ func TestCaskHook(t *testing.T) {
 			if v, ok := attrs.Value("db.query.text"); ok != (tc.stmt.SQL != "") || v.AsString() != tc.stmt.SQL {
 				t.Fatalf("query = %v", v)
 			}
-			if tc.err != nil {
-				if got, _ := attrs.Value("db.operation.batch.size"); got.AsInt64() != 2 {
-					t.Fatalf("batch size = %v", got)
-				}
-				if got, _ := attrs.Value("error.type"); got.AsString() != "*errors.errorString" ||
+			if got, _ := attrs.Value("db.operation.batch.size"); got.AsInt64() != int64(tc.stmt.Rows) {
+				t.Fatalf("batch size = %v", got)
+			}
+			if tc.wantType != "" {
+				if got, _ := attrs.Value("error.type"); got.AsString() != tc.wantType ||
 					span.Status().Code != codes.Error || span.Status().Description != "" || len(span.Events()) != 0 {
 					t.Fatalf("span error = %v %v", got, span.Status())
 				}
@@ -77,7 +83,7 @@ func TestCaskHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count uint64
-	var foundError bool
+	errorTypes := make(map[string]bool)
 	for _, scope := range metrics.ScopeMetrics {
 		for _, m := range scope.Metrics {
 			if m.Name != "db.client.operation.duration" || m.Unit != "s" {
@@ -88,15 +94,18 @@ func TestCaskHook(t *testing.T) {
 				if point.Attributes.HasValue("db.query.text") || point.Sum < 0 {
 					t.Fatalf("unexpected measurement %+v", point)
 				}
-				if point.Attributes.HasValue("error.type") {
-					op, _ := point.Attributes.Value("db.operation.name")
-					table, _ := point.Attributes.Value("db.collection.name")
-					foundError = op.AsString() == "INSERT" && table.AsString() == "users"
+				if kind, ok := point.Attributes.Value("error.type"); ok {
+					errorTypes[kind.AsString()] = true
 				}
 			}
 		}
 	}
-	if count != 7 || !foundError {
-		t.Fatalf("duration samples = %d, error sample found = %t", count, foundError)
+	if count != 9 || len(errorTypes) != 3 || !errorTypes["CASK_CONFLICT"] || !errorTypes["22012"] || !errorTypes["_OTHER"] {
+		t.Fatalf("duration samples = %d, error types = %v", count, errorTypes)
 	}
 }
+
+type sqlStateError string
+
+func (e sqlStateError) Error() string    { return "SQLSTATE " + string(e) }
+func (e sqlStateError) SQLState() string { return string(e) }

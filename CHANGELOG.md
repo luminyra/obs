@@ -8,7 +8,7 @@ Planned as `telemetry/v0.3.0`.
 
 ### Added
 
-- `Instruments.CaskHook` traces cask statements and records database operation duration using OpenTelemetry database semantic conventions.
+- `Instruments.CaskHook` traces cask statements and records database operation duration using OpenTelemetry database semantic conventions. `error.type` is the cask error code or the driver's SQLSTATE, and a query that finds no row is not an error.
 
 ## [telemetry 0.2.0] - 2026-12-09
 
