@@ -1,52 +1,20 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      GOWORK: 'off'
-      GOTOOLCHAIN: local
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.x'
-          check-latest: true
-          cache: false
-
-      # Formatting, go mod tidy, go vet, and race tests with the coverage gate
-      # in every module.
-      - name: Check
-        run: make check | tee "$RUNNER_TEMP/check.txt"
-
-      - name: Install as an external consumer
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GONOPROXY: github.com/luminyra/obs
-        run: |
-          cd "$(mktemp -d)"
-          go mod init example.com/consumer
-          go get github.com/luminyra/obs
-          go get github.com/luminyra/obs/telemetry
-          go build github.com/luminyra/obs github.com/luminyra/obs/telemetry
-
-      - name: Coverage summary
-        if: always()
-        run: |
-          {
-            echo '### Statement coverage'
-            echo
-            awk '/^== / { module = $2 } /^coverage:/ { printf "    %-8s %s\n", module, $2 }' "$RUNNER_TEMP/check.txt"
-          } >> "$GITHUB_STEP_SUMMARY"
+    # make check, plus go fix and govulncheck in every module.
+    uses: luminyra/.github/.github/workflows/go.yml@main
+    with:
+      cache: true
