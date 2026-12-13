@@ -1,4 +1,4 @@
-package telemetry
+package oteldove
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/luminyra/dove"
+	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
@@ -42,16 +43,16 @@ func (p *atomicSpy) PublishAtomic(_ context.Context, msgs ...dove.Message) error
 
 func TestDovePublishBatchAndPropagation(t *testing.T) {
 	ins, spans, _ := recorded(t)
-	if ins.DovePublisher(nil) != nil {
+	if Publisher(ins, nil) != nil {
 		t.Fatal("nil publisher")
 	}
-	ctx, parent := ins.tracerProvider().Tracer("checkout").Start(t.Context(), "order")
+	ctx, parent := ins.TracerProvider().Tracer("checkout").Start(t.Context(), "order")
 	defer parent.End()
 	member, _ := baggage.NewMember("tenant", "west")
 	bag, _ := baggage.New(member)
 	ctx = baggage.ContextWithBaggage(ctx, bag)
 	raw := &atomicSpy{}
-	p := ins.DovePublisher(raw)
+	p := Publisher(ins, raw)
 	h := map[string]string{"tenant-local": "tenant", "Traceparent": "old", "Tracestate": "vendor=stale", "Baggage": "old=one"}
 	orig := maps.Clone(h)
 	msgs := []dove.Message{{Topic: "orders", ID: "one", Headers: h}, {Topic: "orders", ID: "two", Headers: h}}
@@ -96,7 +97,7 @@ func TestDovePublishBatchAndPropagation(t *testing.T) {
 	if id, _ := attrs.Value("messaging.message.id"); id.AsString() != "known" || s.Status().Code != codes.Error || len(s.Events()) != 1 {
 		t.Fatal(s)
 	}
-	only := ins.DovePublisher(publishFunc(func(context.Context, ...dove.Message) error { panic("send") }))
+	only := Publisher(ins, publishFunc(func(context.Context, ...dove.Message) error { panic("send") }))
 	if _, ok := only.(dove.AtomicPublisher); ok {
 		t.Fatal("claimed unsupported capability")
 	}
@@ -116,12 +117,12 @@ func TestDovePublishBatchAndPropagation(t *testing.T) {
 func TestDoveMiddlewareRecordsDurationsAndErrors(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ins, spans, reader := recorded(t)
-		ctx, ambient := ins.tracerProvider().Tracer("local").Start(t.Context(), "worker")
+		ctx, ambient := ins.TracerProvider().Tracer("local").Start(t.Context(), "worker")
 		defer ambient.End()
 		msg := dove.Message{Topic: "jobs", ID: "job-id", Headers: map[string]string{"Traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "Baggage": "tenant=west"}}
 		fail := errors.New("bad payload")
 		for _, result := range []string{"success", "error", "panic", "cancel"} {
-			handler := ins.DoveMiddleware()(func(h context.Context, _ dove.Message) error {
+			handler := Middleware(ins)(func(h context.Context, _ dove.Message) error {
 				if baggage.FromContext(h).Member("tenant").Value() != "west" {
 					t.Fatal("baggage missing")
 				}
@@ -204,7 +205,7 @@ func TestDoveMemoryGroupAndConcurrentPublish(t *testing.T) {
 	ins, spans, reader := recorded(t)
 	b := dove.NewMemory()
 	defer b.Close()
-	p := ins.DovePublisher(b)
+	p := Publisher(ins, b)
 	src, err := b.Subscribe("jobs", "workers")
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +223,7 @@ func TestDoveMemoryGroupAndConcurrentPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	delivered := make(chan string, 17)
-	c := dove.NewConsumer(src, func(_ context.Context, m dove.Message) error { delivered <- m.ID; return nil }, dove.ConsumerConfig{Middleware: []dove.Middleware{ins.DoveMiddleware()}})
+	c := dove.NewConsumer(src, func(_ context.Context, m dove.Message) error { delivered <- m.ID; return nil }, dove.ConsumerConfig{Middleware: []dove.Middleware{Middleware(ins)}})
 	if err := c.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -295,16 +296,16 @@ func TestDoveMemoryGroupAndConcurrentPublish(t *testing.T) {
 }
 
 func TestDoveCustomPropagator(t *testing.T) {
-	ins := New(WithPropagator(propagation.Baggage{}))
+	ins := telemetry.New(telemetry.WithPropagator(propagation.Baggage{}))
 	out := &atomicSpy{}
-	p := ins.DovePublisher(out)
+	p := Publisher(ins, out)
 	if err := p.Publish(t.Context(), dove.Message{Headers: map[string]string{"traceparent": "leave", "baggage": "stale=one"}}); err != nil {
 		t.Fatal(err)
 	}
 	if !maps.Equal(out.msgs[0].Headers, map[string]string{"traceparent": "leave"}) {
 		t.Fatal(out.msgs[0].Headers)
 	}
-	handler := ins.DoveMiddleware()(func(ctx context.Context, m dove.Message) error {
+	handler := Middleware(ins)(func(ctx context.Context, m dove.Message) error {
 		if trace.SpanContextFromContext(ctx).IsValid() {
 			t.Fatal("unconfigured trace extraction")
 		}

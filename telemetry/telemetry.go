@@ -1,17 +1,24 @@
-// Package telemetry instruments HTTP, gRPC, dove and cask with OpenTelemetry traces and
-// metrics, and correlates slog records with the current span. The
-// application configures the SDK and its exporters, passes providers to
-// [New], and owns their shutdown.
+// Package telemetry instruments HTTP and gRPC with OpenTelemetry traces and
+// metrics, and correlates slog records with the current span. [Setup]
+// builds the SDK with OTLP exporters from a [Config]; an application that
+// configures the SDK itself passes its providers to [New] and owns their
+// shutdown.
+//
+// Instrumentation for cask and dove lives in the separate modules
+// github.com/luminyra/obs/otelcask and github.com/luminyra/obs/oteldove, so
+// that this module does not depend on them. Both take an [*Instruments].
 package telemetry
 
 import (
+	"context"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Instruments adds tracing and metrics to HTTP, gRPC, dove and cask with one set of
+// Instruments adds tracing and metrics to HTTP and gRPC with one set of
 // providers. It is safe for concurrent use. The zero value behaves like
 // New() with no options, except that it reads the global providers each
 // time an instrument is created rather than once.
@@ -19,6 +26,7 @@ type Instruments struct {
 	traces     trace.TracerProvider
 	metrics    metric.MeterProvider
 	propagator propagation.TextMapPropagator
+	shutdown   func(context.Context) error // set by Setup
 }
 
 // An Option configures [New]. A nil provider or propagator keeps the default.
@@ -75,6 +83,20 @@ func (ins *Instruments) meterProvider() metric.MeterProvider {
 		return otel.GetMeterProvider()
 	}
 	return ins.metrics
+}
+
+// TracerProvider returns the provider the instruments create spans with.
+// Instrumentation for other libraries, such as otelcask and oteldove, uses it
+// to follow the same configuration as [WithTracerProvider].
+func (ins *Instruments) TracerProvider() trace.TracerProvider {
+	return ins.tracerProvider()
+}
+
+// MeterProvider returns the provider the instruments record metrics with.
+// Instrumentation for other libraries, such as otelcask and oteldove, uses it
+// to follow the same configuration as [WithMeterProvider].
+func (ins *Instruments) MeterProvider() metric.MeterProvider {
+	return ins.meterProvider()
 }
 
 // Propagator returns the propagator the instruments inject and extract

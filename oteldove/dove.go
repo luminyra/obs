@@ -1,4 +1,4 @@
-package telemetry
+package oteldove
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/luminyra/dove"
+	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -23,14 +24,14 @@ import (
 
 const doveScope = "github.com/luminyra/obs/telemetry/dove"
 
-// DovePublisher traces each Publish call and injects its producer context into
+// Publisher traces each Publish call and injects its producer context into
 // every message. It preserves the batch, caller-owned headers and the wrapped
 // publisher's AtomicPublisher capability. A nil publisher returns nil.
-func (ins *Instruments) DovePublisher(p dove.Publisher) dove.Publisher {
+func Publisher(ins *telemetry.Instruments, p dove.Publisher) dove.Publisher {
 	if p == nil {
 		return nil
 	}
-	wrapped := &dovePublisher{p: p, tracer: ins.tracerProvider().Tracer(doveScope), propagator: ins.textMapPropagator(), system: publisherSystem(p)}
+	wrapped := &dovePublisher{p: p, tracer: ins.TracerProvider().Tracer(doveScope), propagator: ins.Propagator(), system: publisherSystem(p)}
 	if atomic, ok := p.(dove.AtomicPublisher); ok {
 		return &atomicDovePublisher{wrapped, atomic}
 	}
@@ -167,13 +168,13 @@ func (h messageHeaders) Get(key string) string {
 	return ""
 }
 
-// DoveMiddleware traces each handler invocation as a consumer span, continuing
+// Middleware traces each handler invocation as a consumer span, continuing
 // the context carried in the message. It records the processing duration in
 // seconds and counts successful and failed invocations, including retries.
-func (ins *Instruments) DoveMiddleware() dove.Middleware {
-	tracer := ins.tracerProvider().Tracer(doveScope)
-	meter := ins.meterProvider().Meter(doveScope)
-	propagator := ins.textMapPropagator()
+func Middleware(ins *telemetry.Instruments) dove.Middleware {
+	tracer := ins.TracerProvider().Tracer(doveScope)
+	meter := ins.MeterProvider().Meter(doveScope)
+	propagator := ins.Propagator()
 	duration, err := messagingconv.NewProcessDuration(meter)
 	if err != nil {
 		otel.Handle(err)

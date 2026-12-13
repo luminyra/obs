@@ -1,8 +1,27 @@
 # Changelog
 
-The root module and `telemetry` are versioned independently.
+The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are versioned independently.
 
 ## [Unreleased]
+
+### Added
+
+- `telemetry.Setup` builds the OpenTelemetry SDK from a `telemetry.Config` (OTLP/gRPC endpoint, TLS, sample ratio and metric interval, with tags for conf and YAML), with the service name and version from the build unless `WithService` sets them, and `WithErrorLogger` for failed exports. `Instruments.Shutdown` stops what `Setup` built.
+- The new module `github.com/luminyra/obs/oteltrans` instruments a trans `rest.Server`: `oteltrans.Instrumentation(ins)` traces HTTP requests by route and RPCs on both paths, and continues the HTTP trace in the RPC.
+
+### Changed
+
+- **Breaking (telemetry 0.4.0):** the cask and dove instrumentation moved out of `telemetry` into the new modules `github.com/luminyra/obs/otelcask` and `github.com/luminyra/obs/oteldove`, so that `telemetry` no longer depends on cask, dove or their database drivers. Migrate as follows:
+  - `ins.CaskHook()` → `otelcask.Hook(ins)`
+  - `ins.DovePublisher(p)` → `oteldove.Publisher(ins, p)`
+  - `ins.DoveMiddleware()` → `oteldove.Middleware(ins)`
+
+  Span names, attributes, metrics and instrumentation scope names are unchanged.
+
+### Added
+
+- `telemetry.Instruments.TracerProvider` and `Instruments.MeterProvider` return the configured providers, for instrumentation that lives in other modules.
+- `otelcask` 0.1.0 and `oteldove` 0.1.0, released as `otelcask/v0.1.0` and `oteldove/v0.1.0` after `telemetry/v0.4.0`.
 
 ## [telemetry 0.3.0] - 2026-12-09
 
