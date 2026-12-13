@@ -2,14 +2,15 @@ package oteldove
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/luminyra/dove"
+	"github.com/luminyra/errs"
 	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -98,7 +99,7 @@ func (p *dovePublisher) send(ctx context.Context, publish func(context.Context, 
 	ctx, span := p.tracer.Start(ctx, operationName("send", topic), trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(attrs...))
 	defer func() {
 		if v := recover(); v != nil {
-			endMessageSpan(span, fmt.Errorf("panic: %v", v))
+			endMessageSpan(span, fmt.Errorf("%w: %v", errPanic, v))
 			panic(v)
 		}
 		endMessageSpan(span, err)
@@ -148,9 +149,31 @@ func endMessageSpan(span trace.Span, err error) {
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
-		span.SetAttributes(semconv.ErrorTypeKey.String(reflect.TypeOf(err).String()))
+		span.SetAttributes(semconv.ErrorTypeKey.String(errorType(err)))
 	}
 	span.End()
+}
+
+// errPanic marks the error that stands for a recovered panic.
+var errPanic = errors.New("panic")
+
+// errorType returns a low-cardinality error.type: "panic" for a recovered
+// panic, the errs code, such as DOVE_UNSUPPORTED, the name of a context
+// error, or _OTHER.
+func errorType(err error) string {
+	if errors.Is(err, errPanic) {
+		return "panic"
+	}
+	if code, ok := errs.Code.From(err); ok {
+		return code
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "context.DeadlineExceeded"
+	case errors.Is(err, context.Canceled):
+		return "context.Canceled"
+	}
+	return "_OTHER"
 }
 
 type messageHeaders struct{ propagation.MapCarrier }
@@ -209,7 +232,7 @@ func Middleware(ins *telemetry.Instruments) dove.Middleware {
 				v := recover()
 				outcome := err
 				if v != nil {
-					outcome = fmt.Errorf("panic: %v", v)
+					outcome = fmt.Errorf("%w: %v", errPanic, v)
 				} else if outcome == nil {
 					outcome = ctx.Err()
 				}

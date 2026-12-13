@@ -3,6 +3,7 @@ package oteldove
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/luminyra/dove"
+	"github.com/luminyra/errs"
 	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -158,6 +160,11 @@ func TestDoveMiddlewareRecordsDurationsAndErrors(t *testing.T) {
 			}
 			if (s.Status().Code == codes.Error) != (i > 0) {
 				t.Fatal(s.Status())
+			}
+			attrs := attribute.NewSet(s.Attributes()...)
+			kind, _ := attrs.Value("error.type")
+			if want := []string{"", "_OTHER", "panic", "context.Canceled"}[i]; kind.AsString() != want {
+				t.Fatalf("error.type = %q, want %q", kind.AsString(), want)
 			}
 		}
 		var rm metricdata.ResourceMetrics
@@ -334,6 +341,23 @@ func TestDovePublisherReportedSystem(t *testing.T) {
 	attrs := attribute.NewSet(spans.Ended()[0].Attributes()...)
 	if system, _ := attrs.Value("messaging.system"); system.AsString() != "custom" {
 		t.Fatal(attrs)
+	}
+}
+
+func TestDoveErrorType(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{errs.Wrap(errors.New("refused"), "dove: publish", errs.Code.Attr("DOVE_UNSUPPORTED")), "DOVE_UNSUPPORTED"},
+		{fmt.Errorf("publish: %w", context.DeadlineExceeded), "context.DeadlineExceeded"},
+		{context.Canceled, "context.Canceled"},
+		{fmt.Errorf("%w: %v", errPanic, "boom"), "panic"},
+		{errors.New("bad payload"), "_OTHER"},
+	} {
+		if got := errorType(tt.err); got != tt.want {
+			t.Errorf("%v: %s, want %s", tt.err, got, tt.want)
+		}
 	}
 }
 
