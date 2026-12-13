@@ -98,3 +98,18 @@ func TestSetupOptions(t *testing.T) {
 		t.Fatalf("after WithService = %+v", s)
 	}
 }
+
+// Shutdown may be called by both a defer and a container; only the first
+// call stops the providers.
+func TestShutdownIsIdempotent(t *testing.T) {
+	ins, err := Setup(t.Context(), Config{Endpoint: "127.0.0.1:1", Insecure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_ = ins.Shutdown(ctx) // the collector is unreachable
+	if err := ins.Shutdown(ctx); err != nil {
+		t.Fatalf("second Shutdown = %v", err)
+	}
+}

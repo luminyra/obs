@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/luminyra/veto"
@@ -149,12 +150,16 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 	// Spans end before the metrics about them are flushed.
 	shutdowns = append([]func(context.Context) error{traces.Shutdown}, shutdowns...)
 	ins := New(WithTracerProvider(traces), WithMeterProvider(meters))
-	ins.shutdown = func(ctx context.Context) error {
-		var errs []error
-		for _, shutdown := range shutdowns {
-			errs = append(errs, shutdown(ctx))
-		}
-		return errors.Join(errs...)
+	var once sync.Once
+	ins.shutdown = func(ctx context.Context) (err error) {
+		once.Do(func() {
+			var errs []error
+			for _, shutdown := range shutdowns {
+				errs = append(errs, shutdown(ctx))
+			}
+			err = errors.Join(errs...)
+		})
+		return err
 	}
 	return ins, nil
 }
@@ -162,7 +167,9 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 // Shutdown flushes what is left to export and stops the providers that
 // [Setup] built. It does nothing for Instruments from [New], whose
 // providers the application owns. A container such as
-// github.com/luminyra/ioc calls it on close.
+// github.com/luminyra/ioc calls it on close. Only the first call does the
+// work; later calls wait for it to finish and return nil, so a deferred
+// Shutdown and a container's may both run.
 func (ins *Instruments) Shutdown(ctx context.Context) error {
 	if ins.shutdown == nil {
 		return nil
