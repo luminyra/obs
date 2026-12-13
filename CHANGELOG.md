@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
 
 ## [Unreleased]
 
+## [telemetry 0.4.0] - 2026-12-14
+
+Released as `v0.1.2`, `telemetry/v0.4.0`, `otelcask/v0.1.0`, `oteldove/v0.1.0` and `oteltrans/v0.1.0`.
+
 ### Added
 
 - `telemetry.Setup` builds the OpenTelemetry SDK from a `telemetry.Config` (OTLP/gRPC endpoint, TLS, sample ratio and metric interval, with tags for conf and YAML), with the service name and version from the build unless `WithService` sets them, and `WithErrorLogger` for failed exports. `Instruments.Shutdown` stops what `Setup` built. A zero `Config` means the defaults its tags give: a nil `SampleRatio` records every new trace, and `new(0.0)` none; a zero `MetricInterval` exports every 30 seconds.
