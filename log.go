@@ -2,7 +2,6 @@ package obs
 
 import (
 	"context"
-	"iter"
 	"log/slog"
 	"slices"
 
@@ -66,12 +65,16 @@ func (h *logHandler) Handle(ctx context.Context, record slog.Record) error {
 		// always receive a usable context.
 		attrCtx = context.Background()
 	}
-	contextAttrs := coll.From(h.attrs).FlatMap(func(fn AttrFunc) iter.Seq[slog.Attr] {
-		return slices.Values(fn(attrCtx))
-	}).UniqBy(func(a slog.Attr) string { return a.Key })
-	added := slices.Collect(contextAttrs.Filter(func(a slog.Attr) bool {
-		return !h.taken(a.Key, record)
-	}).Iter())
+	// A plain loop: this runs for every record, and there are usually only
+	// one or two attributes.
+	var added []slog.Attr
+	for _, fn := range h.attrs {
+		for _, a := range fn(attrCtx) {
+			if !slices.ContainsFunc(added, func(b slog.Attr) bool { return b.Key == a.Key }) && !h.taken(a.Key, record) {
+				added = append(added, a)
+			}
+		}
+	}
 	if len(added) == 0 {
 		return h.next.Handle(ctx, record)
 	}

@@ -19,6 +19,7 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
   - `ins.DoveMiddleware()` → `oteldove.Middleware(ins)`
 
   Span names, attributes and metrics are unchanged. The instrumentation scope names follow the modules: `github.com/luminyra/obs/otelcask` and `github.com/luminyra/obs/oteldove`.
+- The log middleware collects context attributes with a plain loop instead of an iterator pipeline: a record without context attributes no longer allocates, and one with them allocates half as often.
 
 ## [telemetry 0.3.0] - 2026-12-09
 
