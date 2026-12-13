@@ -6,8 +6,10 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
 
 ### Added
 
-- `telemetry.Setup` builds the OpenTelemetry SDK from a `telemetry.Config` (OTLP/gRPC endpoint, TLS, sample ratio and metric interval, with tags for conf and YAML), with the service name and version from the build unless `WithService` sets them, and `WithErrorLogger` for failed exports. `Instruments.Shutdown` stops what `Setup` built.
+- `telemetry.Setup` builds the OpenTelemetry SDK from a `telemetry.Config` (OTLP/gRPC endpoint, TLS, sample ratio and metric interval, with tags for conf and YAML), with the service name and version from the build unless `WithService` sets them, and `WithErrorLogger` for failed exports. `Instruments.Shutdown` stops what `Setup` built. A zero `Config` means the defaults its tags give: a nil `SampleRatio` records every new trace, and `new(0.0)` none; a zero `MetricInterval` exports every 30 seconds.
 - The new module `github.com/luminyra/obs/oteltrans` instruments a trans `rest.Server`: `oteltrans.Instrumentation(ins)` traces HTTP requests by route and RPCs on both paths, and continues the HTTP trace in the RPC.
+- `telemetry.Instruments.TracerProvider` and `Instruments.MeterProvider` return the configured providers, for instrumentation that lives in other modules.
+- `otelcask` 0.1.0 and `oteldove` 0.1.0, released as `otelcask/v0.1.0` and `oteldove/v0.1.0` after `telemetry/v0.4.0`.
 
 ### Changed
 
@@ -16,12 +18,7 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
   - `ins.DovePublisher(p)` → `oteldove.Publisher(ins, p)`
   - `ins.DoveMiddleware()` → `oteldove.Middleware(ins)`
 
-  Span names, attributes, metrics and instrumentation scope names are unchanged.
-
-### Added
-
-- `telemetry.Instruments.TracerProvider` and `Instruments.MeterProvider` return the configured providers, for instrumentation that lives in other modules.
-- `otelcask` 0.1.0 and `oteldove` 0.1.0, released as `otelcask/v0.1.0` and `oteldove/v0.1.0` after `telemetry/v0.4.0`.
+  Span names, attributes and metrics are unchanged. The instrumentation scope names follow the modules: `github.com/luminyra/obs/otelcask` and `github.com/luminyra/obs/oteldove`.
 
 ## [telemetry 0.3.0] - 2026-12-09
 

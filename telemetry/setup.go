@@ -1,8 +1,10 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path"
 	"runtime/debug"
@@ -23,8 +25,9 @@ import (
 // Config says where a service sends its traces and metrics. Its tags let
 // github.com/luminyra/conf and YAML decoders fill it; nest it in a
 // service's configuration under env:"TELEMETRY" to read
-// TELEMETRY_OTLP_ENDPOINT and so on. Load it with conf, or set SampleRatio
-// yourself: zero records no new traces.
+// TELEMETRY_OTLP_ENDPOINT and so on. Its zero values mean the defaults that
+// its tags give, so a Config written in code behaves like one loaded with
+// conf.
 type Config struct {
 	// Endpoint is the host:port of an OTLP/gRPC collector. Empty exports
 	// nothing, yet requests are still traced, so the records they log share
@@ -32,21 +35,24 @@ type Config struct {
 	Endpoint string `yaml:"otlp_endpoint" json:"otlp_endpoint" env:"OTLP_ENDPOINT" usage:"OTLP/gRPC collector host:port; empty exports nothing"`
 	// Insecure sends to the collector without TLS.
 	Insecure bool `yaml:"otlp_insecure" json:"otlp_insecure" env:"OTLP_INSECURE" usage:"send to the collector without TLS"`
-	// SampleRatio is the share of new traces recorded, from 0 to 1. A
-	// request that arrives with a trace context follows its decision.
-	SampleRatio float64 `yaml:"trace_sample_ratio" json:"trace_sample_ratio" env:"TRACE_SAMPLE_RATIO" default:"1" usage:"share of new traces recorded, 0 to 1"`
-	// MetricInterval is how often metrics are exported. Zero means the
-	// SDK's default of one minute.
+	// SampleRatio is the share of new traces recorded, from 0 to 1, such as
+	// new(0.1). Nil records them all. A request that arrives with a trace
+	// context follows its decision.
+	SampleRatio *float64 `yaml:"trace_sample_ratio" json:"trace_sample_ratio" env:"TRACE_SAMPLE_RATIO" default:"1" usage:"share of new traces recorded, 0 to 1"`
+	// MetricInterval is how often metrics are exported. Zero means 30
+	// seconds.
 	MetricInterval time.Duration `yaml:"metric_interval" json:"metric_interval" env:"METRIC_INTERVAL" default:"30s" usage:"how often metrics are exported"`
 }
 
 // Validate reports a sample ratio outside 0 to 1 or a negative interval.
 func (cfg Config) Validate() error {
 	return veto.All(
-		veto.Field("trace_sample_ratio", cfg.SampleRatio, veto.Between(0.0, 1.0)),
+		veto.Field("trace_sample_ratio", cfg.SampleRatio, veto.Optional(veto.Between(0.0, 1.0))),
 		veto.Field("metric_interval", cfg.MetricInterval, veto.Min[time.Duration](0)),
 	)
 }
+
+const defaultMetricInterval = 30 * time.Second
 
 // A SetupOption configures [Setup].
 type SetupOption func(*setup)
@@ -95,7 +101,7 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 // state.
 func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, error) {
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("telemetry: %w", err)
 	}
 	s := defaultSetup()
 	for _, opt := range opts {
@@ -109,7 +115,11 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 	if err != nil {
 		return nil, err
 	}
-	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))
+	ratio := 1.0
+	if cfg.SampleRatio != nil {
+		ratio = *cfg.SampleRatio
+	}
+	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))
 	traceOpts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sampler)}
 	var meters metric.MeterProvider = noop.NewMeterProvider()
 	var shutdowns []func(context.Context) error
@@ -123,12 +133,9 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 			return nil, errors.Join(err, spans.Shutdown(ctx))
 		}
 		traceOpts = append(traceOpts, sdktrace.WithBatcher(spans))
-		var readerOpts []sdkmetric.PeriodicReaderOption
-		if cfg.MetricInterval > 0 {
-			readerOpts = append(readerOpts, sdkmetric.WithInterval(cfg.MetricInterval))
-		}
+		interval := cmp.Or(cfg.MetricInterval, defaultMetricInterval)
 		provider := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
-			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(values, readerOpts...)))
+			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(values, sdkmetric.WithInterval(interval))))
 		meters = provider
 		shutdowns = append(shutdowns, provider.Shutdown)
 		if s.logger != nil {

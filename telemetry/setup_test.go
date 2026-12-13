@@ -16,7 +16,7 @@ import (
 // Without an endpoint, requests are traced for log correlation and nothing
 // is exported.
 func TestSetupWithoutEndpoint(t *testing.T) {
-	ins, err := Setup(t.Context(), Config{SampleRatio: 1})
+	ins, err := Setup(t.Context(), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestSetupWithoutEndpoint(t *testing.T) {
 func TestSetupExports(t *testing.T) {
 	defer otel.SetErrorHandler(otel.GetErrorHandler())
 	var out bytes.Buffer
-	ins, err := Setup(t.Context(), Config{Endpoint: "127.0.0.1:1", Insecure: true, SampleRatio: 1, MetricInterval: time.Minute},
+	ins, err := Setup(t.Context(), Config{Endpoint: "127.0.0.1:1", Insecure: true, MetricInterval: time.Minute},
 		WithService("orders", "v1.2.3"), WithErrorLogger(slog.New(slog.NewTextHandler(&out, nil))))
 	if err != nil {
 		t.Fatal(err)
@@ -55,10 +55,26 @@ func TestSetupExports(t *testing.T) {
 }
 
 func TestSetupRejectsBadConfig(t *testing.T) {
-	for _, cfg := range []Config{{SampleRatio: 2}, {SampleRatio: -0.1}, {SampleRatio: 1, MetricInterval: -1}} {
-		if _, err := Setup(t.Context(), cfg); err == nil {
-			t.Errorf("%+v was accepted", cfg)
+	for _, cfg := range []Config{{SampleRatio: new(2.0)}, {SampleRatio: new(-0.1)}, {MetricInterval: -1}} {
+		if _, err := Setup(t.Context(), cfg); err == nil || !strings.HasPrefix(err.Error(), "telemetry: ") {
+			t.Errorf("%+v: err = %v", cfg, err)
 		}
+	}
+}
+
+// A nil ratio records every new trace, as the default tag does; an explicit
+// zero records none.
+func TestSetupSampleRatio(t *testing.T) {
+	for ratio, sampled := range map[*float64]bool{nil: true, new(1.0): true, new(0.0): false} {
+		ins, err := Setup(t.Context(), Config{SampleRatio: ratio})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, span := ins.TracerProvider().Tracer("test").Start(t.Context(), "request")
+		if got := span.SpanContext().IsSampled(); got != sampled {
+			t.Errorf("ratio %v: sampled = %v", ratio, got)
+		}
+		span.End()
 	}
 }
 
