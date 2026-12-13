@@ -91,7 +91,7 @@ func TestCaskHook(t *testing.T) {
 			}
 			for _, point := range m.Data.(metricdata.Histogram[float64]).DataPoints {
 				count += point.Count
-				if point.Attributes.HasValue("db.query.text") || point.Sum < 0 {
+				if point.Attributes.HasValue("db.query.text") || point.Attributes.HasValue("db.operation.batch.size") || point.Sum < 0 {
 					t.Fatalf("unexpected measurement %+v", point)
 				}
 				if kind, ok := point.Attributes.Value("error.type"); ok {

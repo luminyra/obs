@@ -220,7 +220,7 @@ Every HTTP request gets a span named after its gateway route, such as `GET /v1/o
 
 ## Trace database statements
 
-Set `cask.Config{Hook: otelcask.Hook(ins)}` with the same instruments that handle request tracing, and pass the request context to cask calls. A span is named after the SQL operation and table, such as `SELECT users`, and carries the SQL template. The `db.client.operation.duration` histogram records seconds and omits SQL text. `error.type` is the cask error code or the driver's SQLSTATE; a query that finds no row is not an error.
+Set `cask.Config{Hook: otelcask.Hook(ins)}` with the same instruments that handle request tracing, and pass the request context to cask calls. A span is named after the SQL operation and table, such as `SELECT users`, and carries the SQL template and, for a batch, `db.operation.batch.size`. The `db.client.operation.duration` histogram records seconds and omits both, so its series vary only by system, operation, table and error type. `error.type` is the cask error code or the driver's SQLSTATE; a query that finds no row is not an error.
 
 ## Versioning
 
