@@ -24,6 +24,10 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
 - **Changed span attribute values (oteldove):** `error.type` on producer and consumer spans is now low-cardinality: `panic` for a recovered panic, the `errs` code (such as `DOVE_UNSUPPORTED`), `context.DeadlineExceeded` or `context.Canceled`, and otherwise `_OTHER`. It used to be the Go type of the error, such as `*errors.errorString`. Queries on the old values must change. Metrics are unaffected.
 - The log middleware collects context attributes with a plain loop instead of an iterator pipeline: a record without context attributes no longer allocates, and one with them allocates half as often.
 
+### Fixed
+
+- `telemetry.Instruments.Shutdown` is idempotent. A second call, such as a deferred `Shutdown` after a container closed the Instruments, returned `reader is shutdown`; later calls now wait for the first and return nil.
+
 ## [telemetry 0.3.0] - 2026-12-09
 
 Released as `telemetry/v0.3.0`.

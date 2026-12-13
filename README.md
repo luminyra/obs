@@ -205,7 +205,7 @@ if err != nil {
 defer ins.Shutdown(context.Background())
 ```
 
-`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics exported every `metric_interval`; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close.
+`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics exported every `metric_interval`; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close, and calls after the first return nil.
 
 ## Trace a trans server
 
