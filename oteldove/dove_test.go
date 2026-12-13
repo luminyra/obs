@@ -315,3 +315,40 @@ func TestDoveCustomPropagator(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type systemPublisher struct {
+	dove.Publisher
+	system string
+}
+
+func (p systemPublisher) System() string { return p.system }
+
+// A publisher that reports its system, such as a decorator, sets
+// messaging.system even when its type is not one oteldove knows.
+func TestDovePublisherReportedSystem(t *testing.T) {
+	ins, spans, _ := recorded(t)
+	inner := publishFunc(func(context.Context, ...dove.Message) error { return nil })
+	if err := Publisher(ins, systemPublisher{inner, "custom"}).Publish(t.Context(), dove.Message{Topic: "orders"}); err != nil {
+		t.Fatal(err)
+	}
+	attrs := attribute.NewSet(spans.Ended()[0].Attributes()...)
+	if system, _ := attrs.Value("messaging.system"); system.AsString() != "custom" {
+		t.Fatal(attrs)
+	}
+}
+
+// A traced publisher reports the system of the one it wraps, so a second
+// decorator sees it too.
+func TestDovePublisherPassesSystemOn(t *testing.T) {
+	ins, spans, _ := recorded(t)
+	inner := Publisher(ins, systemPublisher{publishFunc(func(context.Context, ...dove.Message) error { return nil }), "custom"})
+	if err := Publisher(ins, inner).Publish(t.Context(), dove.Message{Topic: "orders"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range spans.Ended() {
+		attrs := attribute.NewSet(s.Attributes()...)
+		if system, _ := attrs.Value("messaging.system"); system.AsString() != "custom" {
+			t.Fatal(s.Attributes())
+		}
+	}
+}

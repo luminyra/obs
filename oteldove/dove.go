@@ -27,6 +27,11 @@ const doveScope = "github.com/luminyra/obs/oteldove"
 // Publisher traces each Publish call and injects its producer context into
 // every message. It preserves the batch, caller-owned headers and the wrapped
 // publisher's AtomicPublisher capability. A nil publisher returns nil.
+//
+// The span's messaging.system is what p reports through a System() string
+// method, as the dove Memory and NATS publishers and decorators that pass
+// it on do. A publisher without that method, or that reports "", leaves
+// messaging.system out. The returned publisher reports the same system.
 func Publisher(ins *telemetry.Instruments, p dove.Publisher) dove.Publisher {
 	if p == nil {
 		return nil
@@ -45,23 +50,18 @@ type dovePublisher struct {
 	system     string
 }
 
+// publisherSystem returns the system p reports, or "". An arbitrary wrapper
+// or SQL outbox need not identify a particular destination broker.
 func publisherSystem(p dove.Publisher) string {
-	if _, ok := p.(*dove.Memory); ok {
-		return "memory"
+	if s, ok := p.(interface{ System() string }); ok {
+		return s.System()
 	}
-	t := reflect.TypeOf(p)
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	// Keep transport SDKs out of telemetry's dependency tree. An arbitrary
-	// wrapper or SQL outbox need not identify a particular destination broker.
-	switch t.PkgPath() {
-	case "github.com/luminyra/dove/nats":
-		return "nats"
-	default:
-		return ""
-	}
+	return ""
 }
+
+// System returns the messaging system of the wrapped publisher, so that
+// further decorators and dove.PublisherSystem see it.
+func (p *dovePublisher) System() string { return p.system }
 
 // Publish starts a producer span and forwards the entire input batch once.
 func (p *dovePublisher) Publish(ctx context.Context, msgs ...dove.Message) error {
