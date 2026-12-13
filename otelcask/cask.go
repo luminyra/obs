@@ -21,8 +21,9 @@ import (
 const caskScope = "github.com/luminyra/obs/otelcask"
 
 // Hook traces and measures cask statements with the database semantic
-// conventions with the providers of ins. The span includes SQL text as supplied by cask. The duration
-// histogram omits SQL text. A query that finds no row is not an error.
+// conventions with the providers of ins. The span includes SQL text as supplied by cask and the
+// batch size. The duration histogram omits both, so that its time series stay
+// bounded by system, operation, table and error type. A query that finds no row is not an error.
 func Hook(ins *telemetry.Instruments) cask.Hook {
 	tracer := ins.TracerProvider().Tracer(caskScope)
 	duration, err := dbconv.NewClientOperationDuration(ins.MeterProvider().Meter(caskScope))
@@ -35,10 +36,13 @@ func Hook(ins *telemetry.Instruments) cask.Hook {
 		if stmt.Table != "" {
 			attrs = append(attrs, semconv.DBCollectionName(stmt.Table))
 		}
+		opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...)}
+		// The batch size goes on the span only: every distinct value would
+		// start a new duration time series.
 		if stmt.Rows > 0 {
-			attrs = append(attrs, semconv.DBOperationBatchSize(stmt.Rows))
+			opts = append(opts, trace.WithAttributes(semconv.DBOperationBatchSize(stmt.Rows)))
 		}
-		ctx, span := tracer.Start(ctx, operationName(op, stmt.Table), trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+		ctx, span := tracer.Start(ctx, operationName(op, stmt.Table), opts...)
 		if stmt.SQL != "" {
 			span.SetAttributes(semconv.DBQueryText(stmt.SQL))
 		}

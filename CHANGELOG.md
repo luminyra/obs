@@ -18,7 +18,8 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
   - `ins.DovePublisher(p)` → `oteldove.Publisher(ins, p)`
   - `ins.DoveMiddleware()` → `oteldove.Middleware(ins)`
 
-  Span names, attributes and metrics are unchanged. The instrumentation scope names follow the modules: `github.com/luminyra/obs/otelcask` and `github.com/luminyra/obs/oteldove`.
+  Span names, attributes and metrics are unchanged apart from the `db.client.operation.duration` attributes below. The instrumentation scope names follow the modules: `github.com/luminyra/obs/otelcask` and `github.com/luminyra/obs/oteldove`.
+- **Breaking for dashboards (otelcask 0.1.0):** the `db.client.operation.duration` histogram no longer carries `db.operation.batch.size`. Every distinct batch size started a new time series, multiplied by table and operation. The attribute stays on the span. Queries that filter or group the histogram by `db.operation.batch.size` must drop it; series now differ only by `db.system.name`, `db.operation.name`, `db.collection.name` and `error.type`.
 - The log middleware collects context attributes with a plain loop instead of an iterator pipeline: a record without context attributes no longer allocates, and one with them allocates half as often.
 
 ## [telemetry 0.3.0] - 2026-12-09
