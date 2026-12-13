@@ -22,7 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const doveScope = "github.com/luminyra/obs/telemetry/dove"
+const doveScope = "github.com/luminyra/obs/oteldove"
 
 // Publisher traces each Publish call and injects its producer context into
 // every message. It preserves the batch, caller-owned headers and the wrapped

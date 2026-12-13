@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const caskScope = "github.com/luminyra/obs/telemetry/cask"
+const caskScope = "github.com/luminyra/obs/otelcask"
 
 // Hook traces and measures cask statements with the database semantic
 // conventions with the providers of ins. The span includes SQL text as supplied by cask. The duration
