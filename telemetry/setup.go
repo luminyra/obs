@@ -1,0 +1,193 @@
+package telemetry
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"path"
+	"runtime/debug"
+	"time"
+
+	"github.com/luminyra/veto"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+)
+
+// Config says where a service sends its traces and metrics. Its tags let
+// github.com/luminyra/conf and YAML decoders fill it; nest it in a
+// service's configuration under env:"TELEMETRY" to read
+// TELEMETRY_OTLP_ENDPOINT and so on. Load it with conf, or set SampleRatio
+// yourself: zero records no new traces.
+type Config struct {
+	// Endpoint is the host:port of an OTLP/gRPC collector. Empty exports
+	// nothing, yet requests are still traced, so the records they log share
+	// a trace_id.
+	Endpoint string `yaml:"otlp_endpoint" json:"otlp_endpoint" env:"OTLP_ENDPOINT" usage:"OTLP/gRPC collector host:port; empty exports nothing"`
+	// Insecure sends to the collector without TLS.
+	Insecure bool `yaml:"otlp_insecure" json:"otlp_insecure" env:"OTLP_INSECURE" usage:"send to the collector without TLS"`
+	// SampleRatio is the share of new traces recorded, from 0 to 1. A
+	// request that arrives with a trace context follows its decision.
+	SampleRatio float64 `yaml:"trace_sample_ratio" json:"trace_sample_ratio" env:"TRACE_SAMPLE_RATIO" default:"1" usage:"share of new traces recorded, 0 to 1"`
+	// MetricInterval is how often metrics are exported. Zero means the
+	// SDK's default of one minute.
+	MetricInterval time.Duration `yaml:"metric_interval" json:"metric_interval" env:"METRIC_INTERVAL" default:"30s" usage:"how often metrics are exported"`
+}
+
+// Validate reports a sample ratio outside 0 to 1 or a negative interval.
+func (cfg Config) Validate() error {
+	return veto.All(
+		veto.Field("trace_sample_ratio", cfg.SampleRatio, veto.Between(0.0, 1.0)),
+		veto.Field("metric_interval", cfg.MetricInterval, veto.Min[time.Duration](0)),
+	)
+}
+
+// A SetupOption configures [Setup].
+type SetupOption func(*setup)
+
+type setup struct {
+	name, version string
+	logger        *slog.Logger
+}
+
+// WithService names the service in its resource, as service.name and
+// service.version. The default name is the last element of the main
+// package's import path, such as "orders" for example.com/orders/cmd/orders,
+// and the default version is the main module's version. An empty argument
+// keeps its default.
+func WithService(name, version string) SetupOption {
+	return func(s *setup) {
+		if name != "" {
+			s.name = name
+		}
+		if version != "" {
+			s.version = version
+		}
+	}
+}
+
+// WithErrorLogger logs failed exports to logger at Warn. Setup then sets the
+// global OpenTelemetry error handler, which is where the SDK reports them.
+// Without it, they go to the SDK's default handler.
+func WithErrorLogger(logger *slog.Logger) SetupOption {
+	return func(s *setup) { s.logger = logger }
+}
+
+// Setup builds the OpenTelemetry SDK that cfg describes and returns
+// Instruments that use it:
+//
+//	ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
+//	defer ins.Shutdown(context.Background())
+//
+// Spans are batched and sampled by trace ID, following the parent's
+// decision; metrics are read every MetricInterval. The resource carries
+// the service name and version, the SDK's attributes and those of
+// OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME, which win. Setup does not
+// connect to the collector; failed exports are reported later and dropped.
+// Without an endpoint, spans are kept for log correlation only and metrics
+// are not recorded. Apart from WithErrorLogger, Setup changes no global
+// state.
+func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	s := defaultSetup()
+	for _, opt := range opts {
+		opt(s)
+	}
+	res, err := resource.New(ctx,
+		resource.WithTelemetrySDK(),
+		resource.WithAttributes(semconv.ServiceName(s.name), semconv.ServiceVersion(s.version)),
+		resource.WithFromEnv(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))
+	traceOpts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sampler)}
+	var meters metric.MeterProvider = noop.NewMeterProvider()
+	var shutdowns []func(context.Context) error
+	if cfg.Endpoint != "" {
+		spans, err := otlptracegrpc.New(ctx, traceExporterOptions(cfg)...)
+		if err != nil {
+			return nil, err
+		}
+		values, err := otlpmetricgrpc.New(ctx, metricExporterOptions(cfg)...)
+		if err != nil {
+			return nil, errors.Join(err, spans.Shutdown(ctx))
+		}
+		traceOpts = append(traceOpts, sdktrace.WithBatcher(spans))
+		var readerOpts []sdkmetric.PeriodicReaderOption
+		if cfg.MetricInterval > 0 {
+			readerOpts = append(readerOpts, sdkmetric.WithInterval(cfg.MetricInterval))
+		}
+		provider := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
+			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(values, readerOpts...)))
+		meters = provider
+		shutdowns = append(shutdowns, provider.Shutdown)
+		if s.logger != nil {
+			logger := s.logger
+			otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+				logger.Warn("telemetry export failed", slog.Any("error", err))
+			}))
+		}
+	}
+	traces := sdktrace.NewTracerProvider(traceOpts...)
+	// Spans end before the metrics about them are flushed.
+	shutdowns = append([]func(context.Context) error{traces.Shutdown}, shutdowns...)
+	ins := New(WithTracerProvider(traces), WithMeterProvider(meters))
+	ins.shutdown = func(ctx context.Context) error {
+		var errs []error
+		for _, shutdown := range shutdowns {
+			errs = append(errs, shutdown(ctx))
+		}
+		return errors.Join(errs...)
+	}
+	return ins, nil
+}
+
+// Shutdown flushes what is left to export and stops the providers that
+// [Setup] built. It does nothing for Instruments from [New], whose
+// providers the application owns. A container such as
+// github.com/luminyra/ioc calls it on close.
+func (ins *Instruments) Shutdown(ctx context.Context) error {
+	if ins.shutdown == nil {
+		return nil
+	}
+	return ins.shutdown(ctx)
+}
+
+func defaultSetup() *setup {
+	s := &setup{name: "unknown_service", version: "(devel)"}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if info.Path != "" {
+			s.name = path.Base(info.Path)
+		}
+		if info.Main.Version != "" {
+			s.version = info.Main.Version
+		}
+	}
+	return s
+}
+
+func traceExporterOptions(cfg Config) []otlptracegrpc.Option {
+	out := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(cfg.Endpoint)}
+	if cfg.Insecure {
+		out = append(out, otlptracegrpc.WithInsecure())
+	}
+	return out
+}
+
+func metricExporterOptions(cfg Config) []otlpmetricgrpc.Option {
+	out := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(cfg.Endpoint)}
+	if cfg.Insecure {
+		out = append(out, otlpmetricgrpc.WithInsecure())
+	}
+	return out
+}

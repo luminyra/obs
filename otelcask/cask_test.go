@@ -1,4 +1,4 @@
-package telemetry
+package otelcask
 
 import (
 	"errors"
@@ -27,9 +27,9 @@ func TestCaskOperationComments(t *testing.T) {
 
 func TestCaskHook(t *testing.T) {
 	ins, spans, reader := recorded(t)
-	ctx, parent := ins.tracerProvider().Tracer("test").Start(t.Context(), "request")
+	ctx, parent := ins.TracerProvider().Tracer("test").Start(t.Context(), "request")
 	defer parent.End()
-	hook := ins.CaskHook()
+	hook := Hook(ins)
 	query := "/* batch */ -- insert\ninsert INTO users (name) VALUES ($1), ($2)"
 	conflict := errs.Wrap(errors.New("duplicate key"), "cask: users: insert", errs.Code.Attr("CASK_CONFLICT"))
 	notFound := errs.Wrap(cask.ErrNotFound, "cask: users: get", errs.Code.Attr("CASK_NOT_FOUND"))

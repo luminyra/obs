@@ -46,7 +46,7 @@ func TestNewDefaults(t *testing.T) {
 		"nil options": New(WithTracerProvider(nil), WithMeterProvider(nil), WithPropagator(nil)),
 		"zero value":  {},
 	} {
-		if ins.tracerProvider() != otel.GetTracerProvider() || ins.meterProvider() != otel.GetMeterProvider() {
+		if ins.TracerProvider() != otel.GetTracerProvider() || ins.MeterProvider() != otel.GetMeterProvider() {
 			t.Errorf("%s: default providers are not the global ones", name)
 		}
 		if got := ins.Propagator().Fields(); !slices.Contains(got, "traceparent") || !slices.Contains(got, "baggage") {

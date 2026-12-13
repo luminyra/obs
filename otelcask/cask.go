@@ -1,4 +1,4 @@
-package telemetry
+package otelcask
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/luminyra/cask"
 	"github.com/luminyra/errs"
+	"github.com/luminyra/obs/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -19,12 +20,12 @@ import (
 
 const caskScope = "github.com/luminyra/obs/telemetry/cask"
 
-// CaskHook traces and measures cask statements with the database semantic
-// conventions. The span includes SQL text as supplied by cask. The duration
+// Hook traces and measures cask statements with the database semantic
+// conventions with the providers of ins. The span includes SQL text as supplied by cask. The duration
 // histogram omits SQL text. A query that finds no row is not an error.
-func (ins *Instruments) CaskHook() cask.Hook {
-	tracer := ins.tracerProvider().Tracer(caskScope)
-	duration, err := dbconv.NewClientOperationDuration(ins.meterProvider().Meter(caskScope))
+func Hook(ins *telemetry.Instruments) cask.Hook {
+	tracer := ins.TracerProvider().Tracer(caskScope)
+	duration, err := dbconv.NewClientOperationDuration(ins.MeterProvider().Meter(caskScope))
 	if err != nil {
 		otel.Handle(err)
 	}
@@ -100,6 +101,13 @@ func databaseOperation(stmt cask.Statement) string {
 		}
 		sql = strings.TrimSpace(sql)
 	}
+}
+
+func operationName(op, table string) string {
+	if table == "" {
+		return op
+	}
+	return op + " " + table
 }
 
 func afterSQLComment(sql string, nested bool) string {

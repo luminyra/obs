@@ -7,7 +7,10 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
 | Module | Use it for |
 | --- | --- |
 | `github.com/luminyra/obs` | Add context attributes, such as a tenant ID, to an existing `log/slog` handler. Uses the standard library and Luminyra’s `coll` library. |
-| `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, and record metrics. |
+| `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, and record metrics. Does not depend on cask or dove. |
+| `github.com/luminyra/obs/otelcask` | Trace and measure cask statements with the providers of a `telemetry.Instruments`. |
+| `github.com/luminyra/obs/oteltrans` | Trace and measure a trans server, gRPC and HTTP/JSON, with the providers of a `telemetry.Instruments`. |
+| `github.com/luminyra/obs/oteldove` | Trace dove publishers and handlers with the providers and propagator of a `telemetry.Instruments`. |
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/obs/cover.webp" alt="A workshop lens follows a signal across three contacts, beside log slips and a histogram." width="640">
@@ -20,6 +23,14 @@ Go 1.27 or later:
 ```sh
 go get github.com/luminyra/obs
 go get github.com/luminyra/obs/telemetry
+```
+
+Add the cask or dove instrumentation only if the service uses those libraries:
+
+```sh
+go get github.com/luminyra/obs/otelcask
+go get github.com/luminyra/obs/oteltrans
+go get github.com/luminyra/obs/oteldove
 ```
 
 ## Getting started
@@ -162,24 +173,58 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | --- | --- |
 | Context attributes in logs | `obs.LogMiddleware`, `obs.NewHandler`, `obs.AttrFunc` |
 | Trace IDs in logs | `telemetry.LogMiddleware`, `telemetry.TraceLogAttrs` |
-| Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.Propagator` |
-| dove | `Instruments.DovePublisher`, `Instruments.DoveMiddleware` |
+| Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown` |
+| Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.TracerProvider`, `Instruments.MeterProvider`, `Instruments.Propagator` |
+| cask | `otelcask.Hook` |
+| trans | `oteltrans.Instrumentation` |
+| dove | `oteldove.Publisher`, `oteldove.Middleware` |
 | HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |
 
-Run `go doc -all` in either module for the full reference and `make examples` for the runnable examples.
+Run `go doc -all` in any module for the full reference and `make examples` for the runnable examples.
 
 ## Trace a message from publication to processing
 
-Wrap the publisher with `ins.DovePublisher(publisher)` and install `ins.DoveMiddleware()` in the consumer's middleware list. Each ordinary or atomic publish call creates one producer span and injects its context into independent copies of the message headers. A batch with several destinations omits the destination attribute. A consumer span uses the message's trace context as its parent and links any other active local span.
+Wrap the publisher with `oteldove.Publisher(ins, publisher)` and install `oteldove.Middleware(ins)` in the consumer's middleware list. Each ordinary or atomic publish call creates one producer span and injects its context into independent copies of the message headers. A batch with several destinations omits the destination attribute. A consumer span uses the message's trace context as its parent and links any other active local span.
 
-Handler spans include the topic and message ID. Inside a dove consumer, `DoveMiddleware` reads the system, group and one-based delivery attempt from `dove.FromContext`. The built-in systems are `memory` and `nats`. Publishers that assign an ID during transport supply it to the consumer span. The processing histogram `messaging.process.duration` records seconds. The counter `messaging.process.count` counts handler invocations, including retries, with the bounded `messaging.process.result` values `success` and `error`. A panic counts as an error and propagates to the dove consumer. Message IDs and delivery attempts appear only on spans.
+Handler spans include the topic and message ID. Inside a dove consumer, `oteldove.Middleware` reads the system, group and one-based delivery attempt from `dove.FromContext`. The built-in systems are `memory` and `nats`. Publishers that assign an ID during transport supply it to the consumer span. The processing histogram `messaging.process.duration` records seconds. The counter `messaging.process.count` counts handler invocations, including retries, with the bounded `messaging.process.result` values `success` and `error`. A panic counts as an error and propagates to the dove consumer. Message IDs and delivery attempts appear only on spans.
 
-Run the [Memory tracing example](telemetry/example_test.go) with `cd telemetry && go test -run '^ExampleInstruments_DoveMiddleware$' -v .`.
+Run the [Memory tracing example](oteldove/example_test.go) with `cd oteldove && go test -run '^ExampleMiddleware$' -v .`.
+
+## Set up OpenTelemetry from configuration
+
+```go
+type Config struct {
+	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY"` // TELEMETRY_OTLP_ENDPOINT, ...
+}
+
+ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
+if err != nil {
+	return err
+}
+defer ins.Shutdown(context.Background())
+```
+
+`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics exported every `metric_interval`; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close.
+
+## Trace a trans server
+
+```go
+server := rest.NewServer(rest.ServerOptions{
+	GRPCAddr: ":9090", HTTPAddr: ":8080",
+	Instrumentation: oteltrans.Instrumentation(ins),
+})
+```
+
+Every HTTP request gets a span named after its gateway route, such as `GET /v1/orders/{id}`, every RPC, native or from the gateway, gets a server span, and an RPC from the gateway continues its HTTP request's trace. The server's HTTP middleware, such as an access log, runs inside the HTTP span.
+
+## Trace database statements
+
+Set `cask.Config{Hook: otelcask.Hook(ins)}` with the same instruments that handle request tracing, and pass the request context to cask calls. A span is named after the SQL operation and table, such as `SELECT users`, and carries the SQL template. The `db.client.operation.duration` histogram records seconds and omits SQL text. `error.type` is the cask error code or the driver's SQLSTATE; a query that finds no row is not an error.
 
 ## Versioning
 
-The root module and `telemetry` are versioned independently. Their tag formats are `vX.Y.Z` and `telemetry/vX.Y.Z`; each `telemetry` release requires a tagged root release. Until v1.0.0 a minor release may change the API. See the [changelog](CHANGELOG.md) for migrations.
+Each module is versioned independently. The tag formats are `vX.Y.Z`, `telemetry/vX.Y.Z`, `otelcask/vX.Y.Z`, `oteldove/vX.Y.Z` and `oteltrans/vX.Y.Z`; each `telemetry` release requires a tagged root release, and each `otelcask`, `oteldove` or `oteltrans` release requires a tagged `telemetry` release. Until v1.0.0 a minor release may change the API. See the [changelog](CHANGELOG.md) for migrations.
 
 ## Contributing
 
