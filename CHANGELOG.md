@@ -4,6 +4,13 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
 
 ## [Unreleased]
 
+## [oteltrans 0.1.1] - 2026-12-14
+
+### Fixed
+
+- Requires trans `rest` v0.2.1, so that a client stream the server rejects no longer makes the next request on the same HTTP/1 connection fail with 499 `CANCELLED`.
+- Requires `golang.org/x/net` v0.64.0, which fixes GO-2026-7051.
+
 ## [telemetry 0.4.0] - 2026-12-14
 
 Released as `v0.1.2`, `telemetry/v0.4.0`, `otelcask/v0.1.0`, `oteldove/v0.1.0` and `oteltrans/v0.1.0`.
