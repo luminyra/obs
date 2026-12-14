@@ -1,12 +1,19 @@
 # Changelog
 
-The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are versioned independently.
+The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `otelresil` and `otelmoor` are versioned independently.
 
 ## [Unreleased]
 
 ### Added
 
 - `telemetry`: `Instruments.StartJob(ctx, name, attrs...)` starts the span of one run of a background job as the root of a new trace, linked to the span in `ctx` if any, and returns the context and a function that records a non-nil error, sets the Error status and ends the span.
+- `telemetry.Config.Logs` (`otlp_logs`, `TELEMETRY_OTLP_LOGS`) makes `Setup` build an OpenTelemetry logger provider that batches records to the OTLP/gRPC collector, and `Instruments.LogHandler(next)` sends each slog record both to `next` and to that provider. `next` decides the enabled levels; without a provider, `LogHandler` returns `next`.
+- `telemetry.NewLogHandler(provider)` is a `slog.Handler` that emits OpenTelemetry log records, the bridge behind `LogHandler`, replacing the contrib `otelslog` bridge: the message is the body, levels map to severities, groups become map values, an error attribute sets the record's error, and the context's span links the record to its trace. It passes `testing/slogtest`.
+- `telemetry.WithLoggerProvider` and `Instruments.LoggerProvider`.
+- `telemetry.RecordRuntime(mp)` records the Go runtime metrics of the semantic conventions (`go.memory.used`, `go.memory.limit`, `go.memory.allocated`, `go.memory.allocations`, `go.memory.gc.goal`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`) from `runtime/metrics`, replacing the contrib `runtime` instrumentation. `Setup` records them wherever its metrics go.
+- `otelmemo` 0.1.0: `otelmemo.Observe(ins, name, cache)` records a memo cache's requests by hit or miss, loads by result and their total time, evictions by size or expiry, entries and cost, read from `memo.Cache.Stats` on each collection.
+- `otelresil` 0.1.0: `otelresil.New(ins)` records resil policies. `Guard` and `Count` count calls by outcome and rejection reason; `NewBreaker` reports breaker state and transitions; `Retry` counts retries; `NewAdaptiveLimiter` and `NewShedder` report limits, calls in flight and CPU usage; `OutlierConfig`, `BanConfig` and `SharedLimiterConfig` count ejections, bans and store errors, keeping the hooks a config already has. Recording does not allocate.
+- `otelmoor` 0.1.0: `otelmoor.New(ins, cfg)` turns a moor server's events into connection gauges by transport and bounded platform, connections authenticating, a histogram of connection durations by close reason, counts of connection events and dropped cross-node messages. Recording does not allocate.
 
 ## [oteldove 0.2.0] - 2026-12-15
 

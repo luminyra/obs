@@ -2,15 +2,18 @@
 
 # obs
 
-Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ctx, ...)` to record the current span's `trace_id` and `span_id`, or any other attribute the context carries, as top-level fields, including inside a `Logger.WithGroup`. Use the optional HTTP and gRPC instrumentation to carry the same trace through downstream calls and record spans and metrics.
+Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ctx, ...)` to record the current span's `trace_id` and `span_id`, or any other attribute the context carries, as top-level fields, including inside a `Logger.WithGroup`. Use the optional HTTP and gRPC instrumentation to carry the same trace through downstream calls and record spans and metrics, send logs over OTLP, record Go runtime metrics, and measure the Luminyra libraries a service uses: databases, messaging, caches, resilience policies and long-lived connections.
 
 | Module | Use it for |
 | --- | --- |
 | `github.com/luminyra/obs` | Add context attributes, such as a tenant ID, to an existing `log/slog` handler. Uses the standard library and Luminyra’s `coll` library. |
-| `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, record metrics, serve them to Prometheus and measure a reverse proxy. Does not depend on cask, dove or the Prometheus client library. |
+| `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, export logs over OTLP, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, record metrics and Go runtime metrics, serve them to Prometheus and measure a reverse proxy. Does not depend on cask, dove or the Prometheus client library. |
 | `github.com/luminyra/obs/otelcask` | Trace and measure cask statements with the providers of a `telemetry.Instruments`. |
 | `github.com/luminyra/obs/oteltrans` | Trace and measure a trans server, gRPC and HTTP/JSON, with the providers of a `telemetry.Instruments`. |
 | `github.com/luminyra/obs/oteldove` | Trace dove publishers, handlers, requests and responders with the providers and propagator of a `telemetry.Instruments`. |
+| `github.com/luminyra/obs/otelmemo` | Record memo cache hits, misses, loads, evictions and size. |
+| `github.com/luminyra/obs/otelresil` | Record resil calls by outcome and rejection reason, breaker states, retries, adaptive limits, load shedding, ejections and bans. |
+| `github.com/luminyra/obs/otelmoor` | Record moor connections, their duration, why they end, and dropped messages. |
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/obs/cover.webp" alt="A workshop lens follows a signal across three contacts, beside log slips and a histogram." width="640">
@@ -25,12 +28,15 @@ go get github.com/luminyra/obs
 go get github.com/luminyra/obs/telemetry
 ```
 
-Add the cask or dove instrumentation only if the service uses those libraries:
+Add the instrumentation of a Luminyra library only if the service uses it:
 
 ```sh
 go get github.com/luminyra/obs/otelcask
 go get github.com/luminyra/obs/oteltrans
 go get github.com/luminyra/obs/oteldove
+go get github.com/luminyra/obs/otelmemo
+go get github.com/luminyra/obs/otelresil
+go get github.com/luminyra/obs/otelmoor
 ```
 
 ## Getting started
@@ -234,11 +240,96 @@ end(sync(ctx))
 
 ### Record Go runtime metrics
 
-Start [`runtime`](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/runtime) instrumentation with the same meter provider for garbage collection, goroutine and memory metrics: `runtime.Start(runtime.WithMeterProvider(mp))`.
+`telemetry.Setup` records the Go runtime metrics of the OpenTelemetry [semantic conventions](https://opentelemetry.io/docs/specs/semconv/runtime/go-metrics/) wherever its metrics go: `go.memory.used` by `go.memory.type`, `go.memory.limit`, `go.memory.allocated`, `go.memory.allocations`, `go.memory.gc.goal`, `go.goroutine.count`, `go.processor.limit` and `go.config.gogc`. For a meter provider you build, call `telemetry.RecordRuntime(mp)`. The values are read from `runtime/metrics` once per collection, so nothing is recorded between scrapes or exports.
 
 ### Send logs to an OpenTelemetry backend
 
-To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.dev/go.opentelemetry.io/contrib/bridges/otelslog). The bridge carries the span context into the OpenTelemetry log record. For plain JSON and text handlers, `telemetry.LogMiddleware()` adds the equivalent fields to the log output.
+Set `Config.Logs` (`TELEMETRY_OTLP_LOGS=true`) next to an endpoint, and wrap the service's handler once `Setup` has returned. Each record still goes to the handler, and also, batched, to the collector:
+
+```go
+logger := slog.New(telemetry.LogMiddleware()(slog.NewJSONHandler(os.Stdout, nil)))
+ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
+// Check err.
+logger = slog.New(ins.LogHandler(logger.Handler()))
+```
+
+The collector receives the message as the body, the level as the severity, the attributes with groups as maps, and the span of the logging call's context as the record's trace and span ID, so a backend links each record to its trace. `telemetry.LogMiddleware` adds `trace_id` and `span_id` to the console output only: `LogHandler` hands the record over before the middleware runs. Give `WithErrorLogger` the logger from before `LogHandler`, as above, so that a failing export is not reported through itself. Without `Config.Logs` or an endpoint, `LogHandler` returns the handler unchanged. The bridge is `telemetry.NewLogHandler(provider)`, a `slog.Handler` for any OpenTelemetry logger provider; `telemetry.WithLoggerProvider` gives `telemetry.New` one.
+
+### Measure caches
+
+Observe each memo cache once, by name, with [`otelmemo`](otelmemo):
+
+```go
+users, err := memo.New(memo.Config[int, User]{Capacity: 10_000, TTL: time.Minute, Loader: loadUsers})
+_, err = otelmemo.Observe(ins, "users", users)
+```
+
+The metrics are read from `Cache.Stats` on each collection, so lookups cost nothing more. All carry `cache.name`:
+
+| Metric | Prometheus | Attributes |
+| --- | --- | --- |
+| `cache.requests` | `cache_requests_total` | `cache.result` `hit` or `miss` |
+| `cache.loads` | `cache_loads_total` | `cache.result` `success` or `failure` |
+| `cache.load.duration` | `cache_load_duration_seconds_total` | total time in the Loader |
+| `cache.evictions` | `cache_evictions_total` | `cache.eviction.reason` `size` or `expired` |
+| `cache.entries` | `cache_entries` | |
+| `cache.cost` | `cache_cost` | total cost, as the Weigher reports it |
+
+The hit ratio is `rate(cache_requests_total{cache_result="hit"}[5m]) / rate(cache_requests_total[5m])`.
+
+### Measure resilience policies
+
+[`otelresil`](otelresil) builds resil policies that report what they do, and counts the outcome of each call through a guarded policy:
+
+```go
+m := otelresil.New(ins)
+breaker, err := m.NewBreaker("payments", resil.BreakerConfig{})
+retry := m.Retry("payments", resil.Retry{Attempts: 3})
+payments := m.Guard("payments", breaker)
+
+err = retry.Do(ctx, func(ctx context.Context) error {
+	return payments.Do(ctx, charge)
+})
+```
+
+`Guarded.Get` returns a value as resil's `Get` does. For a `KeyedLimiter`, `SharedLimiter` or `Bans`, whose `Do` takes a key, pass the error through `m.Count(ctx, "sends", err)`. The config methods add counting to the hooks of a config and still call the hooks it already has: `m.OutlierConfig`, `m.BanConfig` and `m.SharedLimiterConfig`. All metrics carry `resil.policy`, the name given:
+
+| Metric | Prometheus | Source |
+| --- | --- | --- |
+| `resil.calls` | `resil_calls_total` | `Guard`, `Count`: `resil.outcome` `success`, `error`, `timeout`, `canceled` or `rejected`, and `resil.reason` `open`, `full`, `limited`, `overloaded`, `banned` or `other` |
+| `resil.breaker.state` | `resil_breaker_state` | `NewBreaker`: 1 for the current `resil.breaker.state`, 0 for the others |
+| `resil.breaker.transitions` | `resil_breaker_transitions_total` | `NewBreaker`: by the state entered |
+| `resil.retries` | `resil_retries_total` | `Retry` |
+| `resil.adaptive.limit`, `resil.adaptive.inflight` | `resil_adaptive_limit`, `resil_adaptive_inflight` | `NewAdaptiveLimiter` |
+| `resil.shedder.usage` | `resil_shedder_usage_ratio` | `NewShedder` |
+| `resil.outlier.ejections` | `resil_outlier_ejections_total` | `OutlierConfig` |
+| `resil.bans` | `resil_bans_total` | `BanConfig` |
+| `resil.store.errors` | `resil_store_errors_total` | `BanConfig`, `SharedLimiterConfig` |
+
+Recording does not allocate: attribute sets are cached per policy and outcome.
+
+### Measure a moor server
+
+[`otelmoor`](otelmoor) turns the events of a moor server into metrics. Pass `Observe` to the server, or call it from the server's own `Observe` function:
+
+```go
+var server *moor.Server
+m := otelmoor.New(ins, otelmoor.Config{
+	Platforms: []string{"ios", "android", "web"},
+	Stats:     func() moor.Stats { return server.Stats() },
+})
+server = &moor.Server{Router: router, Auth: auth, Observe: m.Observe}
+```
+
+| Metric | Prometheus | Attributes |
+| --- | --- | --- |
+| `moor.connections` | `moor_connections` | `moor.transport`, and `moor.platform` with `Config.Platforms` |
+| `moor.connections.pending` | `moor_connections_pending` | with `Config.Stats` |
+| `moor.connection.duration` | `moor_connection_duration_seconds` | `moor.transport`, `moor.close.reason` |
+| `moor.connection.events` | `moor_connection_events_total` | `moor.event` (`connected`, `disconnected`, `refused`, `overflow`, `refresh-failed`), `moor.close.reason`, `moor.transport` |
+| `moor.messages.dropped` | `moor_messages_dropped_total` | |
+
+A platform outside `Config.Platforms` counts as `other` and an empty one as `unknown`, so clients cannot add time series.
 
 ## API at a glance
 
@@ -246,6 +337,8 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | --- | --- |
 | Context attributes in logs | `obs.LogMiddleware`, `obs.NewHandler`, `obs.AttrFunc` |
 | Trace IDs in logs | `telemetry.LogMiddleware`, `telemetry.TraceLogAttrs` |
+| Logs over OTLP | `Config.Logs`, `Instruments.LogHandler`, `telemetry.NewLogHandler`, `WithLoggerProvider`, `Instruments.LoggerProvider` |
+| Go runtime metrics | `telemetry.RecordRuntime` |
 | Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown`, `Instruments.PrometheusHandler` |
 | Prometheus | `telemetry.NewPrometheus`, `Prometheus.ServeHTTP` |
 | Gateway metrics | `Instruments.ProxyMetrics`, `ProxyMetrics.Route`, `ProxyMetrics.Cluster`, `ProxyCluster.Endpoint`, `ProxyRoute.Start`, `ProxyEndpoint.Start`, `ProxyRequest.End`, `ProxyRequest.EndRPC`, `ProxyAttempt.End`, `ProxyAttempt.EndRPC`, `ProxyCluster.Retry`, `ProxyCluster.Error`, `ProxyErrorType`, `ProxyClusterKey` |
@@ -254,6 +347,9 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |
 | dove | `oteldove.Publisher`, `oteldove.Middleware`, `oteldove.Requester`, `oteldove.ResponderMiddleware` |
+| memo | `otelmemo.Observe` |
+| resil | `otelresil.New`, `Metrics.Guard`, `Metrics.Count`, `Metrics.NewBreaker`, `Metrics.Retry`, `Metrics.NewAdaptiveLimiter`, `Metrics.NewShedder`, `Metrics.OutlierConfig`, `Metrics.BanConfig`, `Metrics.SharedLimiterConfig`, `otelresil.Classify` |
+| moor | `otelmoor.New`, `Metrics.Observe` |
 | HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |
 
@@ -289,7 +385,7 @@ if err != nil {
 defer ins.Shutdown(context.Background())
 ```
 
-`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics exported every `metric_interval` and, with `prometheus` set, served on each scrape of `ins.PrometheusHandler()`; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close, and calls after the first return nil.
+`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics, with the Go runtime metrics, exported every `metric_interval` and, with `prometheus` set, served on each scrape of `ins.PrometheusHandler()`; with `otlp_logs` set, the records of `ins.LogHandler` batched to the collector; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close, and calls after the first return nil.
 
 ## Trace a trans server
 
@@ -308,7 +404,7 @@ Set `cask.Config{Hook: otelcask.Hook(ins)}` with the same instruments that handl
 
 ## Performance
 
-Apple M4, Go 1.27, OpenTelemetry SDK 1.48 (`make bench BENCH='Proxy|Prometheus'`):
+Apple M4, Go 1.27, OpenTelemetry SDK 1.48 (`make bench BENCH='Proxy|Prometheus|Guard|Observe|LogHandler'`):
 
 | Operation | Time | Allocations |
 | --- | --- | --- |
@@ -321,12 +417,16 @@ Apple M4, Go 1.27, OpenTelemetry SDK 1.48 (`make bench BENCH='Proxy|Prometheus'`
 | Prometheus scrape, about 3,000 sample lines, text format | 342 µs | 102 |
 | The same scrape in OpenMetrics | 372 µs | 102 |
 | The same scrape, gzip | 557 µs | 101 |
+| `otelresil` guarded breaker call, counted | 127 ns | 0 |
+| `otelmoor` connection opened and closed | 485 ns | 0 |
+| JSON log record, alone | 460 ns | 2 |
+| The same record through `LogHandler`, also emitted to an OpenTelemetry provider | 1.06 µs | 5 |
 
 The SDK's own aggregation is most of the recording time. Scrape times include the SDK's collection, which makes nearly all of the allocations: rendering reuses its buffers and caches translated names.
 
 ## Versioning
 
-Each module is versioned independently. The tag formats are `vX.Y.Z`, `telemetry/vX.Y.Z`, `otelcask/vX.Y.Z`, `oteldove/vX.Y.Z` and `oteltrans/vX.Y.Z`; each `telemetry` release requires a tagged root release, and each `otelcask`, `oteldove` or `oteltrans` release requires a tagged `telemetry` release. Until v1.0.0 a minor release may change the API. See the [changelog](CHANGELOG.md) for migrations.
+Each module is versioned independently. The tag formats are `vX.Y.Z`, `telemetry/vX.Y.Z`, `otelcask/vX.Y.Z`, `oteldove/vX.Y.Z`, `oteltrans/vX.Y.Z`, `otelmemo/vX.Y.Z`, `otelresil/vX.Y.Z` and `otelmoor/vX.Y.Z`; each `telemetry` release requires a tagged root release, and each release of another module requires a tagged `telemetry` release. Until v1.0.0 a minor release may change the API. See the [changelog](CHANGELOG.md) for migrations.
 
 ## Contributing
 

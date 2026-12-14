@@ -1,6 +1,7 @@
 # Development tasks. Run `make` or `make help` to list them.
 #
-# The repository holds five modules: the root module, telemetry, otelcask, oteldove and oteltrans.
+# The repository holds eight modules: the root module, telemetry, otelcask, oteldove, oteltrans,
+# otelmemo, otelresil and otelmoor.
 # Set GOWORK to the development workspace to include local dependency versions.
 
 GO    ?= go
@@ -8,7 +9,7 @@ BENCH ?= .
 COUNT ?= 6
 COVER_MIN ?= 95
 
-MODULES := . telemetry otelcask oteldove oteltrans
+MODULES := . telemetry otelcask oteldove oteltrans otelmemo otelresil otelmoor
 export GOWORK := off
 comma := ,
 
