@@ -1,0 +1,25 @@
+# HELP target_info Target metadata
+# TYPE target_info gauge
+target_info{host_name="a;b",service_name="quay"} 1
+# TYPE _9lives_total counter
+_9lives_total{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 1.5
+# TYPE net_rate_bytes_per_second gauge
+net_rate_bytes_per_second{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 3
+# HELP proxy_latency_milliseconds Latency, "quoted" \\ escaped.
+# TYPE proxy_latency_milliseconds histogram
+proxy_latency_milliseconds_bucket{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge",le="1"} 1
+proxy_latency_milliseconds_bucket{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge",le="2.5"} 1
+proxy_latency_milliseconds_bucket{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge",le="+Inf"} 3
+proxy_latency_milliseconds_sum{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 12.5
+proxy_latency_milliseconds_count{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 3
+# TYPE proxy_upstream_errors_total counter
+proxy_upstream_errors_total{error_type="x;timeout",otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 7
+# TYPE queue_depth gauge
+queue_depth{key_2xx="1",otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} +Inf
+queue_depth{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} NaN
+queue_depth{ok="false",otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} -Inf
+# TYPE rpc_duration_seconds summary
+rpc_duration_seconds{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge",quantile="0.5"} 0.25
+rpc_duration_seconds{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge",quantile="1"} 1
+rpc_duration_seconds_sum{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 2
+rpc_duration_seconds_count{otel_scope_name="example.com/proxy",otel_scope_version="v2",otel_scope_schema_url="https://opentelemetry.io/schemas/1.26.0",otel_scope_tier="edge"} 4

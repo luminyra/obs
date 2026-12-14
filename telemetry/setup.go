@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"path"
 	"runtime/debug"
 	"sync"
@@ -43,6 +44,9 @@ type Config struct {
 	// MetricInterval is how often metrics are exported. Zero means 30
 	// seconds.
 	MetricInterval time.Duration `yaml:"metric_interval" json:"metric_interval" env:"METRIC_INTERVAL" default:"30s" usage:"how often metrics are exported"`
+	// Prometheus records metrics for Prometheus to scrape from
+	// [Instruments.PrometheusHandler], with or without an Endpoint.
+	Prometheus bool `yaml:"prometheus" json:"prometheus" env:"PROMETHEUS" usage:"serve metrics for Prometheus to scrape"`
 }
 
 // Validate reports a sample ratio outside 0 to 1 or a negative interval.
@@ -93,12 +97,14 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 //	defer ins.Shutdown(context.Background())
 //
 // Spans are batched and sampled by trace ID, following the parent's
-// decision; metrics are read every MetricInterval. The resource carries
+// decision; metrics are exported every MetricInterval and, with
+// Prometheus set, collected on each scrape of [Instruments.PrometheusHandler].
+// The resource carries
 // the service name and version, the SDK's attributes and those of
 // OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME, which win. Setup does not
 // connect to the collector; failed exports are reported later and dropped.
-// Without an endpoint, spans are kept for log correlation only and metrics
-// are not recorded. Apart from WithErrorLogger, Setup changes no global
+// Without an endpoint, spans are kept for log correlation only, and metrics
+// are recorded only for Prometheus. Apart from WithErrorLogger, Setup changes no global
 // state.
 func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, error) {
 	if err := cfg.Validate(); err != nil {
@@ -124,6 +130,7 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 	traceOpts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sampler)}
 	var meters metric.MeterProvider = noop.NewMeterProvider()
 	var shutdowns []func(context.Context) error
+	var readers []sdkmetric.Option
 	if cfg.Endpoint != "" {
 		spans, err := otlptracegrpc.New(ctx, traceExporterOptions(cfg)...)
 		if err != nil {
@@ -135,8 +142,15 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 		}
 		traceOpts = append(traceOpts, sdktrace.WithBatcher(spans))
 		interval := cmp.Or(cfg.MetricInterval, defaultMetricInterval)
-		provider := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
-			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(values, sdkmetric.WithInterval(interval))))
+		readers = append(readers, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(values, sdkmetric.WithInterval(interval))))
+	}
+	var prom *Prometheus
+	if cfg.Prometheus {
+		prom = NewPrometheus()
+		readers = append(readers, sdkmetric.WithReader(prom))
+	}
+	if len(readers) > 0 {
+		provider := sdkmetric.NewMeterProvider(append(readers, sdkmetric.WithResource(res))...)
 		meters = provider
 		shutdowns = append(shutdowns, provider.Shutdown)
 		if s.logger != nil {
@@ -150,6 +164,7 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 	// Spans end before the metrics about them are flushed.
 	shutdowns = append([]func(context.Context) error{traces.Shutdown}, shutdowns...)
 	ins := New(WithTracerProvider(traces), WithMeterProvider(meters))
+	ins.prometheus = prom
 	var once sync.Once
 	ins.shutdown = func(ctx context.Context) (err error) {
 		once.Do(func() {
@@ -175,6 +190,21 @@ func (ins *Instruments) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	return ins.shutdown(ctx)
+}
+
+// PrometheusHandler returns the handler that serves the metrics of
+// [Setup] for Prometheus to scrape, when its Config sets Prometheus, and
+// nil otherwise. Mount it on an internal listener:
+//
+//	admin.Handle("GET /metrics", ins.PrometheusHandler())
+//
+// See [Prometheus] for the format. Applications that build the SDK
+// themselves register a [NewPrometheus] reader instead.
+func (ins *Instruments) PrometheusHandler() http.Handler {
+	if ins.prometheus == nil {
+		return nil
+	}
+	return ins.prometheus
 }
 
 func defaultSetup() *setup {
