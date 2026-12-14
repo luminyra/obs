@@ -3,7 +3,7 @@ module github.com/luminyra/obs/oteldove
 go 1.27
 
 require (
-	github.com/luminyra/dove v0.2.0
+	github.com/luminyra/dove v0.4.0
 	github.com/luminyra/errs v0.2.0
 	github.com/luminyra/obs/telemetry v0.4.0
 	go.opentelemetry.io/otel v1.48.0
@@ -23,11 +23,11 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/luminyra/codec v0.3.0 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
-	github.com/luminyra/conc v0.2.0 // indirect
+	github.com/luminyra/conc v0.3.0 // indirect
 	github.com/luminyra/fp v0.3.0 // indirect
-	github.com/luminyra/memo v0.2.0 // indirect
+	github.com/luminyra/memo v0.3.0 // indirect
 	github.com/luminyra/obs v0.1.2 // indirect
-	github.com/luminyra/resil v0.4.0 // indirect
+	github.com/luminyra/resil v0.5.0 // indirect
 	github.com/luminyra/rx v0.3.0 // indirect
 	github.com/luminyra/veto v0.2.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect

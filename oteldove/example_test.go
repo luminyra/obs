@@ -48,3 +48,41 @@ func ExampleMiddleware() {
 	// send orders.created false
 	// process orders.created true
 }
+
+func ExampleRequester() {
+	ctx := context.Background()
+	spans := tracetest.NewSpanRecorder()
+	traces := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	defer traces.Shutdown(ctx)
+	ins := telemetry.New(telemetry.WithTracerProvider(traces))
+
+	exchange := dove.NewExchange(dove.ExchangeConfig{})
+	defer exchange.Close()
+	calls, err := exchange.Answer("users.get", "users")
+	if err != nil {
+		panic(err)
+	}
+	responder := dove.NewResponder(calls, func(_ context.Context, req dove.Message) (dove.Message, error) {
+		return dove.Message{Payload: []byte("user " + string(req.Payload))}, nil
+	}, dove.ResponderConfig{Middleware: []dove.Middleware{oteldove.ResponderMiddleware(ins)}})
+	if err := responder.Start(ctx); err != nil {
+		panic(err)
+	}
+	requester := oteldove.Requester(ins, exchange)
+	reply, err := requester.Request(ctx, dove.Message{Topic: "users.get", Payload: []byte("7")})
+	if err != nil {
+		panic(err)
+	}
+	if err := responder.Shutdown(ctx); err != nil {
+		panic(err)
+	}
+
+	fmt.Println(string(reply.Payload))
+	for _, span := range spans.Ended() {
+		fmt.Println(span.Name(), span.SpanKind())
+	}
+	// Output:
+	// user 7
+	// process users.get server
+	// request users.get client
+}

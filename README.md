@@ -10,7 +10,7 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
 | `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, record metrics, serve them to Prometheus and measure a reverse proxy. Does not depend on cask, dove or the Prometheus client library. |
 | `github.com/luminyra/obs/otelcask` | Trace and measure cask statements with the providers of a `telemetry.Instruments`. |
 | `github.com/luminyra/obs/oteltrans` | Trace and measure a trans server, gRPC and HTTP/JSON, with the providers of a `telemetry.Instruments`. |
-| `github.com/luminyra/obs/oteldove` | Trace dove publishers and handlers with the providers and propagator of a `telemetry.Instruments`. |
+| `github.com/luminyra/obs/oteldove` | Trace dove publishers, handlers, requests and responders with the providers and propagator of a `telemetry.Instruments`. |
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/obs/cover.webp" alt="A workshop lens follows a signal across three contacts, beside log slips and a histogram." width="640">
@@ -243,7 +243,7 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.TracerProvider`, `Instruments.MeterProvider`, `Instruments.Propagator` |
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |
-| dove | `oteldove.Publisher`, `oteldove.Middleware` |
+| dove | `oteldove.Publisher`, `oteldove.Middleware`, `oteldove.Requester`, `oteldove.ResponderMiddleware` |
 | HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |
 
@@ -256,6 +256,14 @@ Wrap the publisher with `oteldove.Publisher(ins, publisher)` and install `oteldo
 Handler spans include the topic and message ID. Inside a dove consumer, `oteldove.Middleware` reads the system, group and one-based delivery attempt from `dove.FromContext`. The built-in systems are `memory` and `nats`. On the producer side the system comes from the publisher's `System() string` method, which dove's publishers implement and decorators, including `oteldove.Publisher`, pass on; without it the attribute is left out. A failed span's `error.type` is `panic`, the error's `errs` code, `context.DeadlineExceeded`, `context.Canceled` or `_OTHER`. Publishers that assign an ID during transport supply it to the consumer span. The processing histogram `messaging.process.duration` records seconds. The counter `messaging.process.count` counts handler invocations, including retries, with the bounded `messaging.process.result` values `success` and `error`. A panic counts as an error and propagates to the dove consumer. Message IDs and delivery attempts appear only on spans.
 
 Run the [Memory tracing example](oteldove/example_test.go) with `cd oteldove && go test -run '^ExampleMiddleware$' -v .`.
+
+## Trace a request and its reply
+
+Wrap the requester with `oteldove.Requester(ins, requester)`, such as a `dove.Exchange` or a NATS exchange, and install `oteldove.ResponderMiddleware(ins)` in `dove.ResponderConfig.Middleware`. Each `Request` call creates one client span, `request <subject>` with `messaging.operation.name` `request` and `messaging.operation.type` `send`, which lasts until the reply arrives or the call fails, and injects its context into a copy of the request headers. The responder's server span, `process <subject>`, uses that context as its parent, so the requester and the responder form a client and server pair in a service graph. The server span has the same attributes and metrics as a consumer span of `oteldove.Middleware`, with the subject as the destination and the group as the consumer group; `oteldove.Middleware` works in a responder too, but records a consumer span.
+
+The system comes from the requester's `System() string` method, which dove's exchanges implement and `oteldove.Requester` passes on; the requester it returns has only `Request`, so keep the broker for `Answer` and `Close`. A failed request's `error.type` is the error's `errs` code, such as `DOVE_NO_RESPONDERS` or the code the responder answered with, `context.DeadlineExceeded`, `context.Canceled`, `panic` or `_OTHER`; an error sent back by the responder, matching `dove.ErrRemote`, also sets `dove.error.remote` to true. The histogram `messaging.client.operation.duration` records each request's duration in seconds with the operation, destination, system, `error.type` and `dove.error.remote` attributes. Message IDs appear only on spans.
+
+Run the [request tracing example](oteldove/example_test.go) with `cd oteldove && go test -run '^ExampleRequester$' -v .`.
 
 ## Set up OpenTelemetry from configuration
 

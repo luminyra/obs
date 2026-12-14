@@ -90,7 +90,7 @@ func (p *dovePublisher) send(ctx context.Context, publish func(context.Context, 
 			}
 		}
 	}
-	attrs := messageAttrs("send", topic, p.system)
+	attrs := messageAttrs("send", "send", topic, p.system)
 	if len(msgs) > 1 {
 		attrs = append(attrs, semconv.MessagingBatchMessageCount(len(msgs)))
 	} else if len(msgs) == 1 && msgs[0].ID != "" {
@@ -105,26 +105,107 @@ func (p *dovePublisher) send(ctx context.Context, publish func(context.Context, 
 		endMessageSpan(span, err)
 	}()
 	out := slices.Clone(msgs)
-	fields := p.propagator.Fields()
 	for i := range out {
-		headers := maps.Clone(out[i].Headers)
-		if headers == nil {
-			headers = make(map[string]string)
-		}
-		// Remove stale trace state and baggage, including HTTP-canonicalized
-		// spellings, before injecting the current producer context.
-		for k := range headers {
-			for _, field := range fields {
-				if strings.EqualFold(k, field) {
-					delete(headers, k)
-					break
-				}
-			}
-		}
-		p.propagator.Inject(ctx, propagation.MapCarrier(headers))
-		out[i].Headers = headers
+		out[i].Headers = injected(ctx, p.propagator, out[i].Headers)
 	}
 	return publish(ctx, out...)
+}
+
+// injected returns a copy of headers that carries the context of ctx. It
+// removes stale trace state and baggage, including HTTP-canonicalized
+// spellings, before injecting.
+func injected(ctx context.Context, propagator propagation.TextMapPropagator, h map[string]string) map[string]string {
+	headers := maps.Clone(h)
+	if headers == nil {
+		headers = make(map[string]string)
+	}
+	fields := propagator.Fields()
+	for k := range headers {
+		for _, field := range fields {
+			if strings.EqualFold(k, field) {
+				delete(headers, k)
+				break
+			}
+		}
+	}
+	propagator.Inject(ctx, propagation.MapCarrier(headers))
+	return headers
+}
+
+// Requester traces each Request call as a client span named "request" and
+// the subject, injects its context into the request's headers and records
+// the call's duration in messaging.client.operation.duration. A nil
+// requester returns nil.
+//
+// A failed span's error.type is the errs code of the error, such as
+// DOVE_NO_RESPONDERS or the code a responder answered with, the name of a
+// context error, or _OTHER; an error that a responder sent back, matching
+// dove.ErrRemote, also sets dove.error.remote. The span's messaging.system
+// is what r reports through a System() string method, as the dove Exchange
+// types do, and the returned requester reports the same system.
+//
+// The returned requester has only the Request method: keep the
+// dove.RequestBroker for Answer and Close.
+func Requester(ins *telemetry.Instruments, r dove.Requester) dove.Requester {
+	if r == nil {
+		return nil
+	}
+	meter := ins.MeterProvider().Meter(doveScope)
+	duration, err := messagingconv.NewClientOperationDuration(meter)
+	if err != nil {
+		otel.Handle(err)
+	}
+	var system string
+	if s, ok := r.(interface{ System() string }); ok {
+		system = s.System()
+	}
+	return &doveRequester{r: r, tracer: ins.TracerProvider().Tracer(doveScope), propagator: ins.Propagator(), duration: duration, system: system}
+}
+
+type doveRequester struct {
+	r          dove.Requester
+	tracer     trace.Tracer
+	propagator propagation.TextMapPropagator
+	duration   messagingconv.ClientOperationDuration
+	system     string
+}
+
+// System returns the messaging system of the wrapped requester, so that
+// further decorators see it.
+func (r *doveRequester) System() string { return r.system }
+
+// Request starts a client span, sends req with its context and records the outcome.
+func (r *doveRequester) Request(ctx context.Context, req dove.Message) (reply dove.Message, err error) {
+	// A request is sent; waiting for its reply is part of the same operation.
+	attrs := messageAttrs("request", "send", req.Topic, r.system)
+	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...)}
+	if req.ID != "" {
+		opts = append(opts, trace.WithAttributes(semconv.MessagingMessageID(req.ID)))
+	}
+	ctx, span := r.tracer.Start(ctx, operationName("request", req.Topic), opts...)
+	start := time.Now()
+	defer func() {
+		v := recover()
+		outcome := err
+		if v != nil {
+			outcome = fmt.Errorf("%w: %v", errPanic, v)
+		}
+		if outcome != nil {
+			attrs = append(attrs, semconv.ErrorTypeKey.String(errorType(outcome)))
+			if errors.Is(outcome, dove.ErrRemote) {
+				remote := attribute.Bool("dove.error.remote", true)
+				attrs = append(attrs, remote)
+				span.SetAttributes(remote)
+			}
+		}
+		r.duration.RecordSet(ctx, time.Since(start).Seconds(), attribute.NewSet(attrs...))
+		endMessageSpan(span, outcome)
+		if v != nil {
+			panic(v)
+		}
+	}()
+	req.Headers = injected(ctx, r.propagator, req.Headers)
+	return r.r.Request(ctx, req)
 }
 
 func operationName(op, topic string) string {
@@ -134,8 +215,8 @@ func operationName(op, topic string) string {
 	return op + " " + topic
 }
 
-func messageAttrs(op, topic, system string) []attribute.KeyValue {
-	attrs := []attribute.KeyValue{semconv.MessagingOperationName(op), semconv.MessagingOperationTypeKey.String(op)}
+func messageAttrs(op, opType, topic, system string) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{semconv.MessagingOperationName(op), semconv.MessagingOperationTypeKey.String(opType)}
 	if topic != "" {
 		attrs = append(attrs, semconv.MessagingDestinationName(topic))
 	}
@@ -195,6 +276,18 @@ func (h messageHeaders) Get(key string) string {
 // the context carried in the message. It records the processing duration in
 // seconds and counts successful and failed invocations, including retries.
 func Middleware(ins *telemetry.Instruments) dove.Middleware {
+	return middleware(ins, trace.SpanKindConsumer)
+}
+
+// ResponderMiddleware is Middleware for a dove.Responder: it traces each
+// request it answers as a server span, the counterpart of the client span
+// of Requester, with the same name, attributes and metrics as Middleware.
+// Install it in dove.ResponderConfig.Middleware.
+func ResponderMiddleware(ins *telemetry.Instruments) dove.Middleware {
+	return middleware(ins, trace.SpanKindServer)
+}
+
+func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware {
 	tracer := ins.TracerProvider().Tracer(doveScope)
 	meter := ins.MeterProvider().Meter(doveScope)
 	propagator := ins.Propagator()
@@ -211,11 +304,11 @@ func Middleware(ins *telemetry.Instruments) dove.Middleware {
 		return func(ctx context.Context, msg dove.Message) (err error) {
 			remote := propagator.Extract(ctx, messageHeaders{propagation.MapCarrier(msg.Headers)})
 			info, _ := dove.FromContext(ctx)
-			attrs := messageAttrs("process", msg.Topic, info.System)
+			attrs := messageAttrs("process", "process", msg.Topic, info.System)
 			if info.Group != "" {
 				attrs = append(attrs, semconv.MessagingConsumerGroupName(info.Group))
 			}
-			opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attrs...)}
+			opts := []trace.SpanStartOption{trace.WithSpanKind(kind), trace.WithAttributes(attrs...)}
 			if msg.ID != "" {
 				opts = append(opts, trace.WithAttributes(semconv.MessagingMessageID(msg.ID)))
 			}

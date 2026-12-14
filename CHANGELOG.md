@@ -4,6 +4,15 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
 
 ## [Unreleased]
 
+### Added
+
+- `oteldove` 0.2.0: `oteldove.Requester(ins, requester)` traces dove request and reply. Each `Request` is a client span `request <subject>` (`messaging.operation.name` `request`, `messaging.operation.type` `send`) that injects its context into a copy of the request headers and records `messaging.client.operation.duration` in seconds. A failure sets `error.type` to the `errs` code, such as `DOVE_NO_RESPONDERS` or the code a responder answered with, the name of a context error, `panic` or `_OTHER`, and an error matching `dove.ErrRemote` also sets `dove.error.remote`. `messaging.system` comes from the requester's `System()` method, as for publishers, and the returned requester reports it too.
+- `oteldove` 0.2.0: `oteldove.ResponderMiddleware(ins)`, for `dove.ResponderConfig.Middleware`, traces each answered request as a server span `process <subject>`, the child of the requester's client span, with the attributes and metrics of `oteldove.Middleware`, which records a consumer span instead.
+
+### Dependencies
+
+- `oteldove` requires dove v0.4.0, which adds request and reply.
+
 ## [telemetry 0.5.0] - 2026-12-14
 
 Released as `telemetry/v0.5.0`, `otelcask/v0.1.1` and `oteldove/v0.1.1`.
