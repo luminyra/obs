@@ -7,7 +7,7 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
 | Module | Use it for |
 | --- | --- |
 | `github.com/luminyra/obs` | Add context attributes, such as a tenant ID, to an existing `log/slog` handler. Uses the standard library and Luminyra’s `coll` library. |
-| `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, and record metrics. Does not depend on cask or dove. |
+| `github.com/luminyra/obs/telemetry` | Add `trace_id` and `span_id` to logs, instrument HTTP and gRPC servers and clients, propagate W3C Trace Context, record metrics, serve them to Prometheus and measure a reverse proxy. Does not depend on cask, dove or the Prometheus client library. |
 | `github.com/luminyra/obs/otelcask` | Trace and measure cask statements with the providers of a `telemetry.Instruments`. |
 | `github.com/luminyra/obs/oteltrans` | Trace and measure a trans server, gRPC and HTTP/JSON, with the providers of a `telemetry.Instruments`. |
 | `github.com/luminyra/obs/oteldove` | Trace dove publishers and handlers with the providers and propagator of a `telemetry.Instruments`. |
@@ -152,12 +152,76 @@ A browser request and its in-process RPC share a trace, and baggage crosses with
 
 ```go
 spans, err := autoexport.NewSpanExporter(ctx)        // OTEL_TRACES_EXPORTER, OTEL_EXPORTER_OTLP_*
-reader, err := autoexport.NewMetricReader(ctx)       // OTEL_METRICS_EXPORTER, including prometheus
+reader, err := autoexport.NewMetricReader(ctx)       // OTEL_METRICS_EXPORTER
 tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(spans), sdktrace.WithResource(res))
 mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(res))
 ins := telemetry.New(telemetry.WithTracerProvider(tp), telemetry.WithMeterProvider(mp))
 defer func() { _ = tp.Shutdown(context.Background()); _ = mp.Shutdown(context.Background()) }()
 ```
+
+### Serve metrics to Prometheus
+
+`telemetry.NewPrometheus` returns a metric reader that is also an `http.Handler`. Register it with the meter provider, next to any other reader, and mount it on an internal listener:
+
+```go
+prom := telemetry.NewPrometheus()
+mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(prom), sdkmetric.WithResource(res))
+ins := telemetry.New(telemetry.WithMeterProvider(mp))
+
+admin := http.NewServeMux()
+admin.Handle("GET /metrics", prom)
+```
+
+With `telemetry.Setup`, set `Config.Prometheus` (`TELEMETRY_PROMETHEUS=true`) and mount `ins.PrometheusHandler()`; OTLP export, if configured, continues alongside. Each scrape collects the metrics and renders them; nothing is buffered between scrapes. The [Prometheus example](telemetry/example_test.go) prints a scrape: `cd telemetry && go test -run '^ExampleNewPrometheus$' -v .`.
+
+The translation follows the OpenTelemetry [Prometheus compatibility specification](https://opentelemetry.io/docs/specs/otel/compatibility/prometheus_and_openmetrics/) and matches the output of the official exporter, which needs `client_golang`:
+
+| OpenTelemetry | Prometheus |
+| --- | --- |
+| `http.server.request.duration`, unit `s`, histogram | `http_server_request_duration_seconds_bucket{le=...}`, `_sum`, `_count` |
+| `orders.placed`, unit `{order}`, counter | `orders_placed_total` |
+| `system.cpu.utilization`, unit `1`, gauge | `system_cpu_utilization_ratio` |
+| up-down counter, gauge | gauge |
+| attribute `http.route` | label `http_route`; keys that collide join their values with `;` |
+| instrumentation scope | labels `otel_scope_name`, `otel_scope_version` on every sample |
+| resource | `target_info{service_name=...} 1` |
+
+The response is the text format 0.0.4, or OpenMetrics 1.0.0 when the `Accept` header prefers it, as Prometheus's does. OpenMetrics adds `# UNIT` lines and the trace exemplars of counters and histogram buckets, so a latency bucket links to a trace. Responses are compressed when the client accepts gzip. When two scopes report the same name with different types, the later one is dropped and reported to the OpenTelemetry error handler. Exponential histograms and delta temporality have no text representation and are left out.
+
+### Measure a gateway or reverse proxy
+
+`Instruments.ProxyMetrics` records rate, errors and duration (RED) per route and per upstream. Create the handles when the routing table loads, then start and end each request and attempt:
+
+```go
+pm := ins.ProxyMetrics()
+route := pm.Route("/v1/orders/{id}")         // once per route
+orders := pm.Cluster("orders")               // once per cluster
+endpoint := orders.Endpoint("10.0.3.7", 8080) // once per endpoint
+
+req := route.Start(ctx, r.Method)
+attempt := endpoint.Start(ctx, r.Method)
+res, err := upstream.RoundTrip(out)
+attempt.End(ctx, statusOf(res), classify(err)) // e.g. telemetry.ProxyTimeout
+if retrying {
+	orders.Retry(ctx, classify(err))
+}
+req.End(ctx, status, classify(err))
+```
+
+For a proxied gRPC call, name the route after the full method, such as `orders.v1.Orders/Get`, and end with `EndRPC(ctx, code, errType)`, which records the gRPC status code instead of the HTTP status. Each handle caches the attribute sets it has seen, so recording allocates nothing. Instruments follow the OpenTelemetry HTTP and RPC semantic conventions; the scrape names are what `telemetry.Prometheus` serves:
+
+| Metric | Prometheus | Attributes |
+| --- | --- | --- |
+| `http.server.request.duration` | `http_server_request_duration_seconds` | `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
+| `http.server.active_requests` | `http_server_active_requests` | `http.request.method`, `http.route` |
+| `rpc.server.call.duration` | `rpc_server_call_duration_seconds` | `rpc.system.name`, `rpc.method`, `rpc.response.status_code`, `error.type` |
+| `http.client.request.duration` | `http_client_request_duration_seconds` | `proxy.upstream.cluster`, `http.request.method`, `server.address`, `server.port`, `http.response.status_code`, `error.type` |
+| `http.client.active_requests` | `http_client_active_requests` | `proxy.upstream.cluster`, `server.address`, `server.port` |
+| `rpc.client.call.duration` | `rpc_client_call_duration_seconds` | `proxy.upstream.cluster`, `rpc.system.name`, `server.address`, `server.port`, `rpc.response.status_code`, `error.type` |
+| `proxy.upstream.errors` | `proxy_upstream_errors_total` | `proxy.upstream.cluster`, `error.type` |
+| `proxy.upstream.retries` | `proxy_upstream_retries_total` | `proxy.upstream.cluster`, `error.type` |
+
+Durations are in seconds, with the bucket boundaries the conventions advise, from 5 ms to 10 s. The request rate is the rate of a histogram's `_count`. `error.type` is the failure (`timeout`, `connect`, `reset`, `tls`, `protocol`, `no_healthy_upstream`, `overflow`, `canceled` or `_OTHER`) or else an error status: HTTP 5xx downstream and 4xx or 5xx upstream; the gRPC codes that indicate a server fault downstream and any code but `OK` upstream. A failed attempt also counts in `proxy.upstream.errors`; `Cluster.Error` counts failures with no attempt, such as no healthy endpoint. Endpoints come and go with deployments, and every endpoint adds series; for series per cluster only, use `orders.Endpoint("", 0)`. `Instruments.HTTP`, `HTTPTransport` and the gRPC stats handlers record the same duration histograms, so don't put them on the requests that `ProxyMetrics` records. Run the [proxy example](telemetry/example_test.go) with `cd telemetry && go test -run '^ExampleProxyMetrics$' -v .`.
 
 ### Record Go runtime metrics
 
@@ -173,7 +237,9 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | --- | --- |
 | Context attributes in logs | `obs.LogMiddleware`, `obs.NewHandler`, `obs.AttrFunc` |
 | Trace IDs in logs | `telemetry.LogMiddleware`, `telemetry.TraceLogAttrs` |
-| Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown` |
+| Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown`, `Instruments.PrometheusHandler` |
+| Prometheus | `telemetry.NewPrometheus`, `Prometheus.ServeHTTP` |
+| Gateway metrics | `Instruments.ProxyMetrics`, `ProxyMetrics.Route`, `ProxyMetrics.Cluster`, `ProxyCluster.Endpoint`, `ProxyRoute.Start`, `ProxyEndpoint.Start`, `ProxyRequest.End`, `ProxyRequest.EndRPC`, `ProxyAttempt.End`, `ProxyAttempt.EndRPC`, `ProxyCluster.Retry`, `ProxyCluster.Error`, `ProxyErrorType`, `ProxyClusterKey` |
 | Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.TracerProvider`, `Instruments.MeterProvider`, `Instruments.Propagator` |
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |
@@ -205,7 +271,7 @@ if err != nil {
 defer ins.Shutdown(context.Background())
 ```
 
-`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics exported every `metric_interval`; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close, and calls after the first return nil.
+`Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics exported every `metric_interval` and, with `prometheus` set, served on each scrape of `ins.PrometheusHandler()`; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close, and calls after the first return nil.
 
 ## Trace a trans server
 
@@ -221,6 +287,24 @@ Every HTTP request gets a span named after its gateway route, such as `GET /v1/o
 ## Trace database statements
 
 Set `cask.Config{Hook: otelcask.Hook(ins)}` with the same instruments that handle request tracing, and pass the request context to cask calls. A span is named after the SQL operation and table, such as `SELECT users`, and carries the SQL template and, for a batch, `db.operation.batch.size`. The `db.client.operation.duration` histogram records seconds and omits both, so its series vary only by system, operation, table and error type. `error.type` is the cask error code or the driver's SQLSTATE; a query that finds no row is not an error.
+
+## Performance
+
+Apple M4, Go 1.27, OpenTelemetry SDK 1.48 (`make bench BENCH='Proxy|Prometheus'`):
+
+| Operation | Time | Allocations |
+| --- | --- | --- |
+| Route request, `Start` and `End` (active +1/−1, duration) | 334 ns | 0 |
+| Upstream attempt, `Start` and `End` | 404 ns | 0 |
+| Request with a failed attempt, a retry and a second attempt | 1.31 µs | 0 |
+| gRPC call, route and attempt with `EndRPC` | 730 ns | 0 |
+| Route request, 10 goroutines on one series | 209 ns | 0 |
+| The same route recording with attributes built per request | 845 ns | 12 (1 KB) |
+| Prometheus scrape, about 3,000 sample lines, text format | 342 µs | 102 |
+| The same scrape in OpenMetrics | 372 µs | 102 |
+| The same scrape, gzip | 557 µs | 101 |
+
+The SDK's own aggregation is most of the recording time. Scrape times include the SDK's collection, which makes nearly all of the allocations: rendering reuses its buffers and caches translated names.
 
 ## Versioning
 

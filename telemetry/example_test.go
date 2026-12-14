@@ -12,8 +12,12 @@ import (
 
 	"github.com/luminyra/obs"
 	"github.com/luminyra/obs/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -137,4 +141,55 @@ func ExampleSetHTTPRoute() {
 	fmt.Println(spans.Ended()[0].Name())
 	// Output:
 	// GET /api/orders/{id}
+}
+
+func ExampleNewPrometheus() {
+	prom := telemetry.NewPrometheus()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(prom), sdkmetric.WithResource(resource.Empty()))
+	defer mp.Shutdown(context.Background())
+
+	counter, _ := mp.Meter("example.com/orders").Int64Counter("orders.placed", metric.WithUnit("{order}"))
+	counter.Add(context.Background(), 3, metric.WithAttributes(attribute.String("payment.method", "card")))
+
+	// In production, mount prom on an internal listener: admin.Handle("GET /metrics", prom).
+	rec := httptest.NewRecorder()
+	prom.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	fmt.Print(rec.Body.String())
+	// Output:
+	// # TYPE orders_placed_total counter
+	// orders_placed_total{payment_method="card",otel_scope_name="example.com/orders"} 3
+}
+
+func ExampleProxyMetrics() {
+	prom := telemetry.NewPrometheus()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(prom), sdkmetric.WithResource(resource.Empty()))
+	defer mp.Shutdown(context.Background())
+	pm := telemetry.New(telemetry.WithMeterProvider(mp)).ProxyMetrics()
+
+	// Create the handles when the routing table is loaded.
+	route := pm.Route("/v1/orders/{id}")
+	orders := pm.Cluster("orders")
+	endpoint := orders.Endpoint("10.0.3.7", 8080)
+
+	// Per request: the first attempt times out and the retry succeeds.
+	ctx := context.Background()
+	req := route.Start(ctx, http.MethodGet)
+	endpoint.Start(ctx, http.MethodGet).End(ctx, 0, telemetry.ProxyTimeout)
+	orders.Retry(ctx, telemetry.ProxyTimeout)
+	endpoint.Start(ctx, http.MethodGet).End(ctx, http.StatusOK, telemetry.ProxyOK)
+	req.End(ctx, http.StatusOK, telemetry.ProxyOK)
+
+	rec := httptest.NewRecorder()
+	prom.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for line := range strings.Lines(rec.Body.String()) {
+		if strings.Contains(line, "_count{") || strings.Contains(line, "_total{") {
+			fmt.Print(strings.ReplaceAll(line, `,otel_scope_name="github.com/luminyra/obs/telemetry"`, ""))
+		}
+	}
+	// Unordered output:
+	// http_client_request_duration_seconds_count{error_type="timeout",http_request_method="GET",proxy_upstream_cluster="orders",server_address="10.0.3.7",server_port="8080"} 1
+	// http_client_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",proxy_upstream_cluster="orders",server_address="10.0.3.7",server_port="8080"} 1
+	// http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/v1/orders/{id}"} 1
+	// proxy_upstream_errors_total{error_type="timeout",proxy_upstream_cluster="orders"} 1
+	// proxy_upstream_retries_total{error_type="timeout",proxy_upstream_cluster="orders"} 1
 }

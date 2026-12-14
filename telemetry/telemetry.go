@@ -1,8 +1,13 @@
 // Package telemetry instruments HTTP and gRPC with OpenTelemetry traces and
 // metrics, and correlates slog records with the current span. [Setup]
-// builds the SDK with OTLP exporters from a [Config]; an application that
-// configures the SDK itself passes its providers to [New] and owns their
-// shutdown.
+// builds the SDK with OTLP exporters and, optionally, a Prometheus scrape
+// endpoint from a [Config]; an application that configures the SDK itself
+// passes its providers to [New] and owns their shutdown.
+//
+// [Prometheus] is a metric reader that serves the Prometheus text and
+// OpenMetrics formats without the Prometheus client library.
+// [ProxyMetrics] records rate, errors and duration for a reverse proxy per
+// route and per upstream, without allocating per request.
 //
 // Instrumentation for cask and dove lives in the separate modules
 // github.com/luminyra/obs/otelcask and github.com/luminyra/obs/oteldove, so
@@ -27,6 +32,7 @@ type Instruments struct {
 	metrics    metric.MeterProvider
 	propagator propagation.TextMapPropagator
 	shutdown   func(context.Context) error // set by Setup
+	prometheus *Prometheus                 // set by Setup
 }
 
 // An Option configures [New]. A nil provider or propagator keeps the default.
