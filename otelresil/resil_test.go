@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -319,5 +321,28 @@ func BenchmarkCountRejected(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = m.Count(ctx, "sends", resil.ErrLimited)
+	}
+}
+
+func TestObserveBreakers(t *testing.T) {
+	m, collect := setup(t)
+	routes := map[string]*resil.Breaker{}
+	for _, name := range []string{"orders", "users"} {
+		b, err := resil.NewBreaker(m.BreakerConfig(name, resil.BreakerConfig{Failures: 1}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes[name] = b
+	}
+	m.ObserveBreakers(func() iter.Seq2[string, *resil.Breaker] { return maps.All(routes) })
+	_ = routes["orders"].Do(t.Context(), func(context.Context) error { return errors.New("down") })
+	delete(routes, "users")
+	got := collect()
+	expect(t, got, map[string]float64{
+		"resil.breaker.state{resil.breaker.state=open,resil.policy=orders}":       1,
+		"resil.breaker.transitions{resil.breaker.state=open,resil.policy=orders}": 1,
+	})
+	if _, ok := got["resil.breaker.state{resil.breaker.state=closed,resil.policy=users}"]; ok {
+		t.Error("a breaker no longer yielded is still reported")
 	}
 }

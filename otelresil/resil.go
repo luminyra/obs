@@ -3,6 +3,7 @@ package otelresil
 import (
 	"context"
 	"errors"
+	"iter"
 	"sync"
 	"time"
 
@@ -188,6 +189,20 @@ func (g *Guarded) Get[T any](ctx context.Context, op func(context.Context) (T, e
 // resil.breaker.transitions and whose state is reported by
 // resil.breaker.state. cfg.OnStateChange, if set, still runs.
 func (m *Metrics) NewBreaker(name string, cfg resil.BreakerConfig) (*resil.Breaker, error) {
+	b, err := resil.NewBreaker(m.BreakerConfig(name, cfg))
+	if err != nil {
+		return nil, err
+	}
+	m.ObserveBreakers(func() iter.Seq2[string, *resil.Breaker] {
+		return func(yield func(string, *resil.Breaker) bool) { yield(name, b) }
+	})
+	return b, nil
+}
+
+// BreakerConfig returns cfg with each state change counted in
+// resil.breaker.transitions under name. cfg.OnStateChange, if set, still
+// runs. Use it with ObserveBreakers for breakers that come and go.
+func (m *Metrics) BreakerConfig(name string, cfg resil.BreakerConfig) resil.BreakerConfig {
 	next := cfg.OnStateChange
 	cfg.OnStateChange = func(from, to resil.State) {
 		if m.transitions != nil {
@@ -197,27 +212,31 @@ func (m *Metrics) NewBreaker(name string, cfg resil.BreakerConfig) (*resil.Break
 			next(from, to)
 		}
 	}
-	b, err := resil.NewBreaker(cfg)
-	if err != nil {
-		return nil, err
-	}
-	states := []resil.State{resil.Closed, resil.Open, resil.HalfOpen}
-	sets := make([]metric.ObserveOption, len(states))
-	for i, st := range states {
-		sets[i] = metric.WithAttributeSet(attribute.NewSet(PolicyKey.String(name), StateKey.String(st.String())))
-	}
+	return cfg
+}
+
+// breakerStates are the states resil.breaker.state reports, in order.
+var breakerStates = []resil.State{resil.Closed, resil.Open, resil.HalfOpen}
+
+// ObserveBreakers reports the state of the breakers that breakers yields,
+// by name, in resil.breaker.state on each collection, until the provider
+// shuts down. Use it where breakers come and go, such as per route of a
+// gateway whose configuration reloads; give each breaker its own name.
+func (m *Metrics) ObserveBreakers(breakers func() iter.Seq2[string, *resil.Breaker]) {
 	m.register(func(_ context.Context, o metric.Observer) error {
-		current := b.State()
-		for i, st := range states {
-			v := int64(0)
-			if st == current {
-				v = 1
+		for name, b := range breakers() {
+			current := b.State()
+			for _, st := range breakerStates {
+				v := int64(0)
+				if st == current {
+					v = 1
+				}
+				o.ObserveInt64(m.breakers, v, metric.WithAttributeSet(
+					attribute.NewSet(PolicyKey.String(name), StateKey.String(st.String()))))
 			}
-			o.ObserveInt64(m.breakers, v, sets[i])
 		}
 		return nil
 	}, m.breakers)
-	return b, nil
 }
 
 func (m *Metrics) stateSet(name string, s resil.State) []metric.AddOption {

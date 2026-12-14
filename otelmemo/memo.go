@@ -3,6 +3,7 @@ package otelmemo
 import (
 	"context"
 	"errors"
+	"iter"
 
 	"github.com/luminyra/memo"
 	"github.com/luminyra/obs/telemetry"
@@ -46,6 +47,17 @@ const (
 // cache.load.duration over cache.loads. Use a name per cache, such as
 // "users"; observing two caches with one name adds their values.
 func Observe(ins *telemetry.Instruments, name string, cache Cache) (metric.Registration, error) {
+	return ObserveAll(ins, func() iter.Seq2[string, Cache] {
+		return func(yield func(string, Cache) bool) { yield(name, cache) }
+	})
+}
+
+// ObserveAll records the caches that caches yields, by name, on each
+// collection, with the metrics of [Observe]. Use it where caches come and
+// go, such as per route of a gateway whose configuration reloads: the
+// metrics follow the current set without registering each cache. Two caches
+// yielded with one name would report conflicting values; give each its own.
+func ObserveAll(ins *telemetry.Instruments, caches func() iter.Seq2[string, Cache]) (metric.Registration, error) {
 	m := ins.MeterProvider().Meter(scope)
 	var errs []error
 	counter := func(name, unit, desc string) metric.Int64ObservableCounter {
@@ -68,29 +80,28 @@ func Observe(ins *telemetry.Instruments, name string, cache Cache) (metric.Regis
 	if err := errors.Join(append(errs, err)...); err != nil {
 		return nil, err
 	}
-	n := NameKey.String(name)
-	var (
-		all     = metric.WithAttributeSet(attribute.NewSet(n))
-		hit     = metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("hit")))
-		miss    = metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("miss")))
-		success = metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("success")))
-		failure = metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("failure")))
-		size    = metric.WithAttributeSet(attribute.NewSet(n, ReasonKey.String("size")))
-		expired = metric.WithAttributeSet(attribute.NewSet(n, ReasonKey.String("expired")))
-	)
 	return m.RegisterCallback(func(_ context.Context, o metric.Observer) error {
-		st := cache.Stats()
-		o.ObserveInt64(requests, clamp(st.Hits), hit)
-		o.ObserveInt64(requests, clamp(st.Misses), miss)
-		o.ObserveInt64(loads, clamp(st.LoadSuccesses), success)
-		o.ObserveInt64(loads, clamp(st.LoadFailures), failure)
-		o.ObserveFloat64(loadTime, st.LoadTime.Seconds(), all)
-		o.ObserveInt64(evictions, clamp(st.Evictions), size)
-		o.ObserveInt64(evictions, clamp(st.Expirations), expired)
-		o.ObserveInt64(entries, int64(cache.Len()), all)
-		o.ObserveInt64(cost, cache.Cost(), all)
+		for name, cache := range caches() {
+			observe(o, name, cache, requests, loads, evictions, entries, cost, loadTime)
+		}
 		return nil
 	}, requests, loads, loadTime, evictions, entries, cost)
+}
+
+func observe(o metric.Observer, name string, cache Cache, requests, loads, evictions metric.Int64ObservableCounter,
+	entries, cost metric.Int64ObservableGauge, loadTime metric.Float64ObservableCounter) {
+	n := NameKey.String(name)
+	all := metric.WithAttributeSet(attribute.NewSet(n))
+	st := cache.Stats()
+	o.ObserveInt64(requests, clamp(st.Hits), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("hit"))))
+	o.ObserveInt64(requests, clamp(st.Misses), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("miss"))))
+	o.ObserveInt64(loads, clamp(st.LoadSuccesses), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("success"))))
+	o.ObserveInt64(loads, clamp(st.LoadFailures), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("failure"))))
+	o.ObserveFloat64(loadTime, st.LoadTime.Seconds(), all)
+	o.ObserveInt64(evictions, clamp(st.Evictions), metric.WithAttributeSet(attribute.NewSet(n, ReasonKey.String("size"))))
+	o.ObserveInt64(evictions, clamp(st.Expirations), metric.WithAttributeSet(attribute.NewSet(n, ReasonKey.String("expired"))))
+	o.ObserveInt64(entries, int64(cache.Len()), all)
+	o.ObserveInt64(cost, cache.Cost(), all)
 }
 
 func clamp(v uint64) int64 { return int64(min(v, 1<<63-1)) }

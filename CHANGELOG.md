@@ -4,6 +4,15 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [otelmemo 0.2.0] - 2026-12-15
+
+Released as `otelmemo/v0.2.0` and `otelresil/v0.2.0`.
+
+### Added
+
+- `otelmemo.ObserveAll(ins, caches)` records the caches that a function yields by name on each collection, for caches that come and go with a reloaded configuration, without registering each one.
+- `otelresil`: `Metrics.BreakerConfig(name, cfg)` counts a breaker's transitions, and `Metrics.ObserveBreakers(breakers)` reports the state of the breakers a function yields on each collection, for breakers that come and go. `NewBreaker` is built on them.
+
 ## [telemetry 0.6.0] - 2026-12-15
 
 Released as `telemetry/v0.6.0`, `otelmemo/v0.1.0`, `otelresil/v0.1.0` and `otelmoor/v0.1.0`.

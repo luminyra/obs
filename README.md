@@ -297,6 +297,8 @@ The metrics are read from `Cache.Stats` on each collection, so lookups cost noth
 
 The hit ratio is `rate(cache_requests_total{cache_result="hit"}[5m]) / rate(cache_requests_total[5m])`.
 
+Where caches come and go, such as per route of a gateway whose configuration reloads, register once with `otelmemo.ObserveAll(ins, caches)`, where `caches` returns an `iter.Seq2[string, otelmemo.Cache]` of the current ones; each collection then reports exactly those.
+
 ### Measure resilience policies
 
 [`otelresil`](otelresil) builds resil policies that report what they do, and counts the outcome of each call through a guarded policy:
@@ -312,7 +314,7 @@ err = retry.Do(ctx, func(ctx context.Context) error {
 })
 ```
 
-`Guarded.Get` returns a value as resil's `Get` does. For a `KeyedLimiter`, `SharedLimiter` or `Bans`, whose `Do` takes a key, pass the error through `m.Count(ctx, "sends", err)`. The config methods add counting to the hooks of a config and still call the hooks it already has: `m.OutlierConfig`, `m.BanConfig` and `m.SharedLimiterConfig`. All metrics carry `resil.policy`, the name given:
+`Guarded.Get` returns a value as resil's `Get` does. For breakers that come and go with a reloaded configuration, build each from `m.BreakerConfig(name, cfg)`, which counts transitions, and register once with `m.ObserveBreakers(breakers)`, which reports the state of those the function yields on each collection. For a `KeyedLimiter`, `SharedLimiter` or `Bans`, whose `Do` takes a key, pass the error through `m.Count(ctx, "sends", err)`. The config methods add counting to the hooks of a config and still call the hooks it already has: `m.OutlierConfig`, `m.BanConfig` and `m.SharedLimiterConfig`. All metrics carry `resil.policy`, the name given:
 
 | Metric | Prometheus | Source |
 | --- | --- | --- |
@@ -368,8 +370,8 @@ A platform outside `Config.Platforms` counts as `other` and an empty one as `unk
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |
 | dove | `oteldove.Publisher`, `oteldove.Middleware`, `oteldove.Requester`, `oteldove.ResponderMiddleware` |
-| memo | `otelmemo.Observe` |
-| resil | `otelresil.New`, `Metrics.Guard`, `Metrics.Count`, `Metrics.NewBreaker`, `Metrics.Retry`, `Metrics.NewAdaptiveLimiter`, `Metrics.NewShedder`, `Metrics.OutlierConfig`, `Metrics.BanConfig`, `Metrics.SharedLimiterConfig`, `otelresil.Classify` |
+| memo | `otelmemo.Observe`, `otelmemo.ObserveAll` |
+| resil | `otelresil.New`, `Metrics.Guard`, `Metrics.Count`, `Metrics.NewBreaker`, `Metrics.BreakerConfig`, `Metrics.ObserveBreakers`, `Metrics.Retry`, `Metrics.NewAdaptiveLimiter`, `Metrics.NewShedder`, `Metrics.OutlierConfig`, `Metrics.BanConfig`, `Metrics.SharedLimiterConfig`, `otelresil.Classify` |
 | moor | `otelmoor.New`, `Metrics.Observe` |
 | HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |

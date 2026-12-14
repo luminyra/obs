@@ -3,6 +3,7 @@ package otelmemo
 import (
 	"context"
 	"errors"
+	"iter"
 	"testing"
 
 	"github.com/luminyra/memo"
@@ -125,5 +126,34 @@ func TestObserveInstrumentError(t *testing.T) {
 	c, _ := memo.New(memo.Config[int, int]{Capacity: 1})
 	if _, err := Observe(telemetry.New(telemetry.WithMeterProvider(failingProvider{})), "c", c); err == nil {
 		t.Fatal("no error")
+	}
+}
+
+func TestObserveAll(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	defer mp.Shutdown(context.Background())
+	caches := map[string]*memo.Cache[int, int]{}
+	for _, name := range []string{"a", "b"} {
+		c, _ := memo.New(memo.Config[int, int]{Capacity: 4})
+		caches[name] = c
+	}
+	_, err := ObserveAll(telemetry.New(telemetry.WithMeterProvider(mp)), func() iter.Seq2[string, Cache] {
+		return func(yield func(string, Cache) bool) {
+			for name, c := range caches {
+				if !yield(name, c) {
+					return
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caches["a"].Get(t.Context(), 1)
+	delete(caches, "b") // gone after a reload
+	got := collect(t, reader)
+	if len(got["cache.entries"]) != 1 || got["cache.requests"]["cache.name=a,cache.result=miss,"] != 1 {
+		t.Errorf("recorded %v", got)
 	}
 }
