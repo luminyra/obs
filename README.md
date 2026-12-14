@@ -255,6 +255,26 @@ logger = slog.New(ins.LogHandler(logger.Handler()))
 
 The collector receives the message as the body, the level as the severity, the attributes with groups as maps, and the span of the logging call's context as the record's trace and span ID, so a backend links each record to its trace. `telemetry.LogMiddleware` adds `trace_id` and `span_id` to the console output only: `LogHandler` hands the record over before the middleware runs. Give `WithErrorLogger` the logger from before `LogHandler`, as above, so that a failing export is not reported through itself. Without `Config.Logs` or an endpoint, `LogHandler` returns the handler unchanged. The bridge is `telemetry.NewLogHandler(provider)`, a `slog.Handler` for any OpenTelemetry logger provider; `telemetry.WithLoggerProvider` gives `telemetry.New` one.
 
+### Profile a running service
+
+Profiles come from the standard library. Mount `net/http/pprof` on the internal listener that serves `/metrics` and the probes, never on the public one, and fetch them with `go tool pprof`:
+
+```go
+import "net/http/pprof"
+
+routes := map[string]http.Handler{
+	"GET /metrics":              ins.PrometheusHandler(),
+	"GET /debug/pprof/":         http.HandlerFunc(pprof.Index),
+	"GET /debug/pprof/profile":  http.HandlerFunc(pprof.Profile),
+	"GET /debug/pprof/trace":    http.HandlerFunc(pprof.Trace),
+	"GET /debug/pprof/symbol":   http.HandlerFunc(pprof.Symbol),
+	"GET /debug/pprof/cmdline":  http.HandlerFunc(pprof.Cmdline),
+}
+internal := app.InternalServer(":9100", routes) // github.com/luminyra/srv
+```
+
+`pprof.Index` also serves the named profiles, such as `/debug/pprof/heap` and `/debug/pprof/goroutine`. Importing `net/http/pprof` registers the same handlers on `http.DefaultServeMux`, so a service must not serve the default mux publicly. The Go runtime metrics above show when to look: a rising `go.goroutine.count` or `go.memory.used` is the cue to take a goroutine or heap profile.
+
 ### Measure caches
 
 Observe each memo cache once, by name, with [`otelmemo`](otelmemo):
@@ -339,6 +359,7 @@ A platform outside `Config.Platforms` counts as `other` and an empty one as `unk
 | Trace IDs in logs | `telemetry.LogMiddleware`, `telemetry.TraceLogAttrs` |
 | Logs over OTLP | `Config.Logs`, `Instruments.LogHandler`, `telemetry.NewLogHandler`, `WithLoggerProvider`, `Instruments.LoggerProvider` |
 | Go runtime metrics | `telemetry.RecordRuntime` |
+| Profiles | `net/http/pprof` on the internal listener |
 | Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown`, `Instruments.PrometheusHandler` |
 | Prometheus | `telemetry.NewPrometheus`, `Prometheus.ServeHTTP` |
 | Gateway metrics | `Instruments.ProxyMetrics`, `ProxyMetrics.Route`, `ProxyMetrics.Cluster`, `ProxyCluster.Endpoint`, `ProxyRoute.Start`, `ProxyEndpoint.Start`, `ProxyRequest.End`, `ProxyRequest.EndRPC`, `ProxyAttempt.End`, `ProxyAttempt.EndRPC`, `ProxyCluster.Retry`, `ProxyCluster.Error`, `ProxyErrorType`, `ProxyClusterKey` |
