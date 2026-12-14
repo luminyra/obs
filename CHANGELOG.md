@@ -2,6 +2,12 @@
 
 The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are versioned independently.
 
+## [Unreleased]
+
+### Added
+
+- `telemetry`: `Instruments.StartJob(ctx, name, attrs...)` starts the span of one run of a background job as the root of a new trace, linked to the span in `ctx` if any, and returns the context and a function that records a non-nil error, sets the Error status and ends the span.
+
 ## [oteldove 0.2.0] - 2026-12-15
 
 Released as `oteldove/v0.2.0`.

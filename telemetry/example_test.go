@@ -2,6 +2,7 @@ package telemetry_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -192,4 +193,23 @@ func ExampleProxyMetrics() {
 	// http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/v1/orders/{id}"} 1
 	// proxy_upstream_errors_total{error_type="timeout",proxy_upstream_cluster="orders"} 1
 	// proxy_upstream_retries_total{error_type="timeout",proxy_upstream_cluster="orders"} 1
+}
+
+func ExampleInstruments_StartJob() {
+	spans := tracetest.NewSpanRecorder()
+	ins := telemetry.New(telemetry.WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))))
+
+	// Each run of a background job is a trace of its own.
+	sync := func(ctx context.Context) error { return errors.New("upstream unavailable") }
+	for range 2 {
+		ctx, end := ins.StartJob(context.Background(), "catalog.sync")
+		end(sync(ctx))
+	}
+
+	ended := spans.Ended()
+	fmt.Println(ended[0].Name(), ended[0].Status().Code, ended[0].Status().Description)
+	fmt.Println(ended[0].SpanContext().TraceID() != ended[1].SpanContext().TraceID())
+	// Output:
+	// catalog.sync Error upstream unavailable
+	// true
 }

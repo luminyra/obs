@@ -223,6 +223,15 @@ For a proxied gRPC call, name the route after the full method, such as `orders.v
 
 Durations are in seconds, with the bucket boundaries the conventions advise, from 5 ms to 10 s. The request rate is the rate of a histogram's `_count`. `error.type` is the failure (`timeout`, `connect`, `reset`, `tls`, `protocol`, `no_healthy_upstream`, `overflow`, `canceled` or `_OTHER`) or else an error status: HTTP 5xx downstream and 4xx or 5xx upstream; the gRPC codes that indicate a server fault downstream and any code but `OK` upstream. A failed attempt also counts in `proxy.upstream.errors`; `Cluster.Error` counts failures with no attempt, such as no healthy endpoint. Endpoints come and go with deployments, and every endpoint adds series; for series per cluster only, use `orders.Endpoint("", 0)`. `Instruments.HTTP`, `HTTPTransport` and the gRPC stats handlers record the same duration histograms, so don't put them on the requests that `ProxyMetrics` records. Run the [proxy example](telemetry/example_test.go) with `cd telemetry && go test -run '^ExampleProxyMetrics$' -v .`.
 
+### Trace background jobs
+
+Start each run of a ticker, worker or scheduled task with `ins.StartJob(ctx, name)`. Its span is the root of a new trace, so every run is a trace of its own instead of a child of whatever started the loop; when `ctx` carries a span, such as that of an admin request that triggered the run, the job's span links to it. The returned function records a non-nil error, sets the Error status and ends the span:
+
+```go
+ctx, end := ins.StartJob(ctx, "catalog.sync", attribute.Int("catalog.sources", n))
+end(sync(ctx))
+```
+
 ### Record Go runtime metrics
 
 Start [`runtime`](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/runtime) instrumentation with the same meter provider for garbage collection, goroutine and memory metrics: `runtime.Start(runtime.WithMeterProvider(mp))`.
@@ -240,6 +249,7 @@ To export logs through OTLP, use the [OpenTelemetry slog bridge](https://pkg.go.
 | Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown`, `Instruments.PrometheusHandler` |
 | Prometheus | `telemetry.NewPrometheus`, `Prometheus.ServeHTTP` |
 | Gateway metrics | `Instruments.ProxyMetrics`, `ProxyMetrics.Route`, `ProxyMetrics.Cluster`, `ProxyCluster.Endpoint`, `ProxyRoute.Start`, `ProxyEndpoint.Start`, `ProxyRequest.End`, `ProxyRequest.EndRPC`, `ProxyAttempt.End`, `ProxyAttempt.EndRPC`, `ProxyCluster.Retry`, `ProxyCluster.Error`, `ProxyErrorType`, `ProxyClusterKey` |
+| Background jobs | `Instruments.StartJob` |
 | Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.TracerProvider`, `Instruments.MeterProvider`, `Instruments.Propagator` |
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |
