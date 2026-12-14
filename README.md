@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/obs/logo.webp" alt="A brass lens reveals three points on an orange signal line." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/obs/logo-v4.webp" alt="A magnifying glass." width="96" height="96">
 
 # obs
 
@@ -16,7 +16,7 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
 | `github.com/luminyra/obs/otelmoor` | Record moor connections, their duration, why they end, and dropped messages. |
 
 <p align="center">
-  <img src="https://images.luminyra.dev/luminyra/github/obs/cover.webp" alt="A workshop lens follows a signal across three contacts, beside log slips and a histogram." width="640">
+  <img src="https://images.luminyra.dev/luminyra/github/obs/cover-v4.webp" alt="A magnifying glass enlarges one point on a trace." width="640">
 </p>
 
 ## Install
@@ -49,7 +49,7 @@ logger.InfoContext(ctx, "order received", "order_id", orderID)
 ```
 
 <p align="center">
-  <a href="https://images.luminyra.dev/luminyra/github/obs/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/obs/demo.webp" alt="One HTTP request passes through a gateway to gRPC. Logs, traces and metrics show how to follow it across services." width="760"></a>
+  <a href="https://images.luminyra.dev/luminyra/github/obs/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/obs/demo-v4.webp" alt="An HTTP request contains a gRPC call. Logs share the trace ID, and metrics summarize request duration." width="760"></a>
 </p>
 
 A valid span context supplies both IDs, including when the trace is unsampled. With no valid span context the logger omits the fields. To try it with an incoming W3C `traceparent`, run the [trace logging example](telemetry/example_test.go):
