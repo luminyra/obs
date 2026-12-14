@@ -2,7 +2,9 @@
 
 The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are versioned independently.
 
-## [Unreleased]
+## [oteldove 0.2.0] - 2026-12-15
+
+Released as `oteldove/v0.2.0`.
 
 ### Added
 
