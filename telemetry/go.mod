@@ -4,8 +4,8 @@ go 1.27
 
 require (
 	github.com/luminyra/obs v0.1.2
-	github.com/luminyra/sl v0.2.0
-	github.com/luminyra/veto v0.2.0
+	github.com/luminyra/sl v0.3.0
+	github.com/luminyra/veto v0.3.0
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.48.0
