@@ -30,11 +30,7 @@ fmt: ## Format all Go files
 fmt-check: ## Fail if a Go file is not formatted
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not formatted (run make fmt):"; echo "$$files"; exit 1; fi
 
-ifeq ($(GOWORK),off)
-TIDY = $(GO) mod tidy -diff
-else
-TIDY = python3 "$(CURDIR)/scripts/check-tidy.py" "$(GO)"
-endif
+TIDY = GOWORK=off $(GO) mod tidy -diff
 
 tidy: ## Fail if a go.mod or go.sum needs tidying
 	$(call in_modules,$(TIDY);)
