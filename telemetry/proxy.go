@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strconv"
 	"sync"
@@ -211,9 +212,7 @@ func (c *attrCache) store(key uint32, opts *proxyOpts) *proxyOpts {
 		}
 	}
 	next := make(map[uint32]*proxyOpts, 1+len(deref(old)))
-	for k, v := range deref(old) {
-		next[k] = v
-	}
+	maps.Copy(next, deref(old))
 	next[key] = opts
 	c.m.Store(&next)
 	return opts
