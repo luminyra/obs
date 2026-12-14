@@ -4,11 +4,23 @@ The root module, `telemetry`, `otelcask`, `oteldove` and `oteltrans` are version
 
 ## [Unreleased]
 
+## [telemetry 0.5.0] - 2026-12-14
+
+Released as `telemetry/v0.5.0`, `otelcask/v0.1.1` and `oteldove/v0.1.1`.
+
 ### Added
 
 - `telemetry.NewPrometheus` returns a metric reader that serves Prometheus scrapes as an `http.Handler`, without the Prometheus client library: the text format 0.0.4, or OpenMetrics 1.0.0 with exemplars when the `Accept` header prefers it, gzip when accepted. Names, units, labels, scopes and `target_info` follow the OpenTelemetry compatibility specification; the output matches the official exporter's.
 - `telemetry.Config.Prometheus` (`prometheus`, `TELEMETRY_PROMETHEUS`) makes `Setup` add the Prometheus reader, with or without an OTLP endpoint, and `Instruments.PrometheusHandler` returns it.
 - `Instruments.ProxyMetrics` records RED metrics for a gateway or reverse proxy, per route (`ProxyMetrics.Route`) and per upstream cluster and endpoint (`ProxyMetrics.Cluster`, `ProxyCluster.Endpoint`): `http.server.request.duration`, `http.server.active_requests`, `http.client.request.duration`, `http.client.active_requests`, `rpc.server.call.duration` and `rpc.client.call.duration` for gRPC calls ended with `EndRPC`, and `proxy.upstream.errors` and `proxy.upstream.retries` by `ProxyErrorType`. Handles cache their attribute sets, so recording does not allocate.
+
+### Changed
+
+- `telemetry` requires `sl` v0.3.0 and `veto` v0.3.0.
+
+### Fixed
+
+- `telemetry`, `otelcask` and `oteldove` require `golang.org/x/net` v0.64.0, which fixes GO-2026-7051.
 
 ## [oteltrans 0.1.1] - 2026-12-14
 
