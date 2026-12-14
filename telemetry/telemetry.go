@@ -4,20 +4,26 @@
 // endpoint from a [Config]; an application that configures the SDK itself
 // passes its providers to [New] and owns their shutdown.
 //
+// [Instruments.LogHandler] sends slog records to an OpenTelemetry log
+// provider as well, with [NewLogHandler] as the bridge, and [RecordRuntime]
+// records the Go runtime metrics of the semantic conventions.
+//
 // [Prometheus] is a metric reader that serves the Prometheus text and
 // OpenMetrics formats without the Prometheus client library.
 // [ProxyMetrics] records rate, errors and duration for a reverse proxy per
 // route and per upstream, without allocating per request.
 //
-// Instrumentation for cask and dove lives in the separate modules
-// github.com/luminyra/obs/otelcask and github.com/luminyra/obs/oteldove, so
-// that this module does not depend on them. Both take an [*Instruments].
+// Instrumentation for other libraries lives in separate modules, such as
+// github.com/luminyra/obs/otelcask, oteldove, oteltrans, otelmemo, otelresil
+// and otelmoor, so that this module does not depend on them. Each takes an
+// [*Instruments].
 package telemetry
 
 import (
 	"context"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -31,6 +37,7 @@ type Instruments struct {
 	traces     trace.TracerProvider
 	metrics    metric.MeterProvider
 	propagator propagation.TextMapPropagator
+	logs       log.LoggerProvider          // nil: logs are not exported
 	shutdown   func(context.Context) error // set by Setup
 	prometheus *Prometheus                 // set by Setup
 }
@@ -56,6 +63,14 @@ func WithMeterProvider(p metric.MeterProvider) Option {
 // the global propagator instead, pass otel.GetTextMapPropagator().
 func WithPropagator(p propagation.TextMapPropagator) Option {
 	return func(ins *Instruments) { ins.propagator = p }
+}
+
+// WithLoggerProvider sets the provider that [Instruments.LogHandler] emits
+// log records with. Without it, LogHandler returns the handler it is given:
+// unlike spans and metrics, logs are not sent to the global provider, so
+// that records are never exported twice by accident.
+func WithLoggerProvider(p log.LoggerProvider) Option {
+	return func(ins *Instruments) { ins.logs = p }
 }
 
 // New returns Instruments that use the given providers. It never changes the
@@ -114,6 +129,12 @@ func (ins *Instruments) MeterProvider() metric.MeterProvider {
 //	}
 func (ins *Instruments) Propagator() propagation.TextMapPropagator {
 	return ins.textMapPropagator()
+}
+
+// LoggerProvider returns the provider that [Instruments.LogHandler] emits
+// with, or nil when logs are not exported.
+func (ins *Instruments) LoggerProvider() log.LoggerProvider {
+	return ins.logs
 }
 
 func (ins *Instruments) textMapPropagator() propagation.TextMapPropagator {

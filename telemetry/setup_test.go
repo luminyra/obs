@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +54,41 @@ func TestSetupExports(t *testing.T) {
 	if !strings.Contains(out.String(), "telemetry export failed") {
 		t.Fatalf("export errors are not logged: %q", out.String())
 	}
+}
+
+// Logs are exported only with an endpoint and Config.Logs, through the
+// handler of LogHandler; Prometheus includes the runtime metrics.
+func TestSetupLogsAndRuntime(t *testing.T) {
+	ins, err := Setup(t.Context(), Config{Logs: true, Prometheus: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ins.LoggerProvider() != nil {
+		t.Error("logs are exported without an endpoint")
+	}
+	rec := httptest.NewRecorder()
+	ins.PrometheusHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), "go_goroutine_count") {
+		t.Errorf("no runtime metrics in the scrape:\n%s", rec.Body.String())
+	}
+	_ = ins.Shutdown(t.Context())
+
+	ins, err = Setup(t.Context(), Config{Endpoint: "127.0.0.1:1", Insecure: true, Logs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ins.LoggerProvider() == nil {
+		t.Fatal("no logger provider with an endpoint and Logs")
+	}
+	var out bytes.Buffer
+	next := slog.NewTextHandler(&out, nil)
+	slog.New(ins.LogHandler(next)).Info("sent")
+	if !strings.Contains(out.String(), "msg=sent") {
+		t.Errorf("output %q", out.String())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_ = ins.Shutdown(ctx)
 }
 
 func TestSetupRejectsBadConfig(t *testing.T) {

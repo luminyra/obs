@@ -14,17 +14,19 @@ import (
 
 	"github.com/luminyra/veto"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
-// Config says where a service sends its traces and metrics. Its tags let
+// Config says where a service sends its traces, metrics and logs. Its tags let
 // github.com/luminyra/conf and YAML decoders fill it; nest it in a
 // service's configuration under env:"TELEMETRY" to read
 // TELEMETRY_OTLP_ENDPOINT and so on. Its zero values mean the defaults that
@@ -47,6 +49,9 @@ type Config struct {
 	// Prometheus records metrics for Prometheus to scrape from
 	// [Instruments.PrometheusHandler], with or without an Endpoint.
 	Prometheus bool `yaml:"prometheus" json:"prometheus" env:"PROMETHEUS" usage:"serve metrics for Prometheus to scrape"`
+	// Logs sends the records of [Instruments.LogHandler] to the collector
+	// as well, batched like spans. It has no effect without an Endpoint.
+	Logs bool `yaml:"otlp_logs" json:"otlp_logs" env:"OTLP_LOGS" usage:"also send log records to the collector"`
 }
 
 // Validate reports a sample ratio outside 0 to 1 or a negative interval.
@@ -98,7 +103,10 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 //
 // Spans are batched and sampled by trace ID, following the parent's
 // decision; metrics are exported every MetricInterval and, with
-// Prometheus set, collected on each scrape of [Instruments.PrometheusHandler].
+// Prometheus set, collected on each scrape of [Instruments.PrometheusHandler];
+// with Logs set, the records of [Instruments.LogHandler] are batched to the
+// collector. Wherever metrics go, they include the Go runtime metrics of
+// [RecordRuntime].
 // The resource carries
 // the service name and version, the SDK's attributes and those of
 // OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME, which win. Setup does not
@@ -131,14 +139,23 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 	var meters metric.MeterProvider = noop.NewMeterProvider()
 	var shutdowns []func(context.Context) error
 	var readers []sdkmetric.Option
-	if cfg.Endpoint != "" {
-		spans, err := otlptracegrpc.New(ctx, traceExporterOptions(cfg)...)
+	var logs *sdklog.LoggerProvider
+	if cfg.Endpoint != "" && cfg.Logs {
+		records, err := otlploggrpc.New(ctx, logExporterOptions(cfg)...)
 		if err != nil {
 			return nil, err
 		}
+		logs = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(records)))
+		shutdowns = append(shutdowns, logs.Shutdown)
+	}
+	if cfg.Endpoint != "" {
+		spans, err := otlptracegrpc.New(ctx, traceExporterOptions(cfg)...)
+		if err != nil {
+			return nil, errors.Join(err, shutdownAll(ctx, shutdowns))
+		}
 		values, err := otlpmetricgrpc.New(ctx, metricExporterOptions(cfg)...)
 		if err != nil {
-			return nil, errors.Join(err, spans.Shutdown(ctx))
+			return nil, errors.Join(err, spans.Shutdown(ctx), shutdownAll(ctx, shutdowns))
 		}
 		traceOpts = append(traceOpts, sdktrace.WithBatcher(spans))
 		interval := cmp.Or(cfg.MetricInterval, defaultMetricInterval)
@@ -149,10 +166,7 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 		prom = NewPrometheus()
 		readers = append(readers, sdkmetric.WithReader(prom))
 	}
-	if len(readers) > 0 {
-		provider := sdkmetric.NewMeterProvider(append(readers, sdkmetric.WithResource(res))...)
-		meters = provider
-		shutdowns = append(shutdowns, provider.Shutdown)
+	if len(readers) > 0 || logs != nil {
 		if s.logger != nil {
 			logger := s.logger
 			otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
@@ -160,23 +174,37 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 			}))
 		}
 	}
+	if len(readers) > 0 {
+		provider := sdkmetric.NewMeterProvider(append(readers, sdkmetric.WithResource(res))...)
+		meters = provider
+		shutdowns = append(shutdowns, provider.Shutdown)
+		if err := RecordRuntime(provider); err != nil {
+			return nil, errors.Join(err, shutdownAll(ctx, shutdowns))
+		}
+	}
 	traces := sdktrace.NewTracerProvider(traceOpts...)
-	// Spans end before the metrics about them are flushed.
+	// Spans end before the logs and metrics about them are flushed.
 	shutdowns = append([]func(context.Context) error{traces.Shutdown}, shutdowns...)
 	ins := New(WithTracerProvider(traces), WithMeterProvider(meters))
+	if logs != nil {
+		ins.logs = logs
+	}
 	ins.prometheus = prom
 	var once sync.Once
 	ins.shutdown = func(ctx context.Context) (err error) {
-		once.Do(func() {
-			var errs []error
-			for _, shutdown := range shutdowns {
-				errs = append(errs, shutdown(ctx))
-			}
-			err = errors.Join(errs...)
-		})
+		once.Do(func() { err = shutdownAll(ctx, shutdowns) })
 		return err
 	}
 	return ins, nil
+}
+
+// shutdownAll runs each shutdown in order and joins their errors.
+func shutdownAll(ctx context.Context, shutdowns []func(context.Context) error) error {
+	var errs []error
+	for _, shutdown := range shutdowns {
+		errs = append(errs, shutdown(ctx))
+	}
+	return errors.Join(errs...)
 }
 
 // Shutdown flushes what is left to export and stops the providers that
@@ -224,6 +252,14 @@ func traceExporterOptions(cfg Config) []otlptracegrpc.Option {
 	out := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(cfg.Endpoint)}
 	if cfg.Insecure {
 		out = append(out, otlptracegrpc.WithInsecure())
+	}
+	return out
+}
+
+func logExporterOptions(cfg Config) []otlploggrpc.Option {
+	out := []otlploggrpc.Option{otlploggrpc.WithEndpoint(cfg.Endpoint)}
+	if cfg.Insecure {
+		out = append(out, otlploggrpc.WithInsecure())
 	}
 	return out
 }
