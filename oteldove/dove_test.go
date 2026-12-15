@@ -158,12 +158,12 @@ func TestDoveMiddlewareRecordsDurationsAndErrors(t *testing.T) {
 			if s.Name() != "process jobs" || s.SpanKind() != trace.SpanKindConsumer || !s.Parent().IsRemote() || s.Parent().SpanID().String() != "00f067aa0ba902b7" || len(s.Links()) != 1 || s.Links()[0].SpanContext.SpanID() != ambient.SpanContext().SpanID() {
 				t.Fatal(s)
 			}
-			if (s.Status().Code == codes.Error) != (i > 0) {
+			if (s.Status().Code == codes.Error) != (i == 1 || i == 2) {
 				t.Fatal(s.Status())
 			}
 			attrs := attribute.NewSet(s.Attributes()...)
 			kind, _ := attrs.Value("error.type")
-			if want := []string{"", "_OTHER", "panic", "context.Canceled"}[i]; kind.AsString() != want {
+			if want := []string{"", "_OTHER", "panic", ""}[i]; kind.AsString() != want {
 				t.Fatalf("error.type = %q, want %q", kind.AsString(), want)
 			}
 		}
@@ -171,7 +171,7 @@ func TestDoveMiddlewareRecordsDurationsAndErrors(t *testing.T) {
 		if err := reader.Collect(t.Context(), &rm); err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]int64{"success": 1, "error": 3}
+		want := map[string]int64{"success": 2, "error": 2}
 		var n int
 		for _, scope := range rm.ScopeMetrics {
 			for _, m := range scope.Metrics {

@@ -3,6 +3,7 @@ package telemetry
 import (
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -93,16 +94,11 @@ var gzipWriters = sync.Pool{New: func() any {
 // other metrics are served.
 func (p *Prometheus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	openMetrics := prefersOpenMetrics(r.Header.Get("Accept"))
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if err := p.reader.Collect(r.Context(), &p.data); err != nil {
-		if errors.Is(err, sdkmetric.ErrReaderNotRegistered) || errors.Is(err, sdkmetric.ErrReaderShutdown) {
-			http.Error(w, "telemetry: "+err.Error(), http.StatusServiceUnavailable)
-			return
-		}
-		otel.Handle(fmt.Errorf("telemetry: prometheus collect: %w", err))
+	body, err := p.snapshot(r.Context(), openMetrics)
+	if err != nil {
+		http.Error(w, "telemetry: "+err.Error(), http.StatusServiceUnavailable)
+		return
 	}
-	p.buf = p.render(p.buf[:0], &p.data, openMetrics)
 	h := w.Header()
 	if openMetrics {
 		h.Set("Content-Type", openMetricsTextType)
@@ -111,16 +107,29 @@ func (p *Prometheus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Add("Vary", "Accept, Accept-Encoding")
 	if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
-		h.Set("Content-Length", strconv.Itoa(len(p.buf)))
-		_, _ = w.Write(p.buf)
+		h.Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body)
 		return
 	}
 	h.Set("Content-Encoding", "gzip")
 	gz := gzipWriters.Get().(*gzip.Writer)
 	gz.Reset(w)
-	_, _ = gz.Write(p.buf)
+	_, _ = gz.Write(body)
 	_ = gz.Close()
 	gzipWriters.Put(gz)
+}
+
+func (p *Prometheus) snapshot(ctx context.Context, openMetrics bool) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.reader.Collect(ctx, &p.data); err != nil {
+		if errors.Is(err, sdkmetric.ErrReaderNotRegistered) || errors.Is(err, sdkmetric.ErrReaderShutdown) {
+			return nil, err
+		}
+		otel.Handle(fmt.Errorf("telemetry: prometheus collect: %w", err))
+	}
+	p.buf = p.render(p.buf[:0], &p.data, openMetrics)
+	return slices.Clone(p.buf), nil
 }
 
 // prefersOpenMetrics reports whether an Accept header rates OpenMetrics

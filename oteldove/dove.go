@@ -326,8 +326,6 @@ func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware
 				outcome := err
 				if v != nil {
 					outcome = fmt.Errorf("%w: %v", errPanic, v)
-				} else if outcome == nil {
-					outcome = ctx.Err()
 				}
 				result := "success"
 				if outcome != nil {

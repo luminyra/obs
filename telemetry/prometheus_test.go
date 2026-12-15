@@ -392,3 +392,29 @@ type discardWriter struct{ header http.Header }
 func (w *discardWriter) Header() http.Header         { clear(w.header); return w.header }
 func (w *discardWriter) Write(b []byte) (int, error) { return len(b), nil }
 func (w *discardWriter) WriteHeader(int)             {}
+
+type lockCheckingWriter struct {
+	*httptest.ResponseRecorder
+	p *Prometheus
+	t *testing.T
+}
+
+func (w lockCheckingWriter) Write(b []byte) (int, error) {
+	if !w.p.mu.TryLock() {
+		w.t.Error("scrape lock held during response write")
+	} else {
+		w.p.mu.Unlock()
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
+func TestScrapeWriteUnlocked(t *testing.T) {
+	p := NewPrometheus()
+	serve := func() {
+		p.ServeHTTP(lockCheckingWriter{httptest.NewRecorder(), p, t}, httptest.NewRequest("GET", "/", nil))
+	}
+	serve()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(p))
+	defer mp.Shutdown(t.Context())
+	serve()
+}

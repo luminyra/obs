@@ -230,7 +230,7 @@ func TestProxyConcurrentCache(t *testing.T) {
 type failingMeter struct{ noop.Meter }
 
 func (failingMeter) Int64Counter(string, ...metric.Int64CounterOption) (metric.Int64Counter, error) {
-	return noop.Int64Counter{}, errors.New("no counters")
+	return nil, errors.New("no counters")
 }
 
 type failingProvider struct{ noop.MeterProvider }

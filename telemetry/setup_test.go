@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
@@ -148,5 +149,43 @@ func TestShutdownIsIdempotent(t *testing.T) {
 	_ = ins.Shutdown(ctx) // the collector is unreachable
 	if err := ins.Shutdown(ctx); err != nil {
 		t.Fatalf("second Shutdown = %v", err)
+	}
+}
+
+func TestShutdownDeadlineSharing(t *testing.T) {
+	for _, timeout := range []time.Duration{0, 6 * time.Second} {
+		ctx := context.Background()
+		if timeout != 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		var deadlines []time.Time
+		stop := func(ctx context.Context) error {
+			d, ok := ctx.Deadline()
+			if !ok {
+				t.Error("unbounded shutdown")
+			}
+			deadlines = append(deadlines, d)
+			return nil
+		}
+		_ = shutdownAll(ctx, []func(context.Context) error{stop, stop, stop})
+		if !deadlines[0].Before(deadlines[1]) || !deadlines[1].Before(deadlines[2]) {
+			t.Error(deadlines)
+		}
+	}
+}
+
+func TestLateSetupFailurePreservesErrorHandler(t *testing.T) {
+	defer otel.SetErrorHandler(otel.GetErrorHandler())
+	var seen bool
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) { seen = true }))
+	failure := errors.New("runtime registration")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, err := setupRuntime(ctx, Config{Endpoint: "127.0.0.1:1", Insecure: true}, func(metric.MeterProvider) error { return failure }, WithErrorLogger(slog.New(slog.DiscardHandler)))
+	otel.Handle(failure)
+	if !errors.Is(err, failure) || !seen {
+		t.Fatalf("handler lost on setup failure: %v", err)
 	}
 }

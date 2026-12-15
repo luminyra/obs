@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 )
 
 // proxyScope is the instrumentation scope of [ProxyMetrics].
@@ -169,6 +170,30 @@ func (ins *Instruments) ProxyMetrics() *ProxyMetrics {
 		metric.WithDescription("Measures the duration of inbound remote procedure calls."), buckets)
 	m.rpcClient, errs[7] = meter.Float64Histogram("rpc.client.call.duration", metric.WithUnit("s"),
 		metric.WithDescription("Measures the duration of outbound remote procedure calls."), buckets)
+	if m.serverDuration == nil {
+		m.serverDuration = noop.Float64Histogram{}
+	}
+	if m.serverActive == nil {
+		m.serverActive = noop.Int64UpDownCounter{}
+	}
+	if m.clientDuration == nil {
+		m.clientDuration = noop.Float64Histogram{}
+	}
+	if m.clientActive == nil {
+		m.clientActive = noop.Int64UpDownCounter{}
+	}
+	if m.errors == nil {
+		m.errors = noop.Int64Counter{}
+	}
+	if m.retries == nil {
+		m.retries = noop.Int64Counter{}
+	}
+	if m.rpcServer == nil {
+		m.rpcServer = noop.Float64Histogram{}
+	}
+	if m.rpcClient == nil {
+		m.rpcClient = noop.Float64Histogram{}
+	}
 	if err := errors.Join(errs[:]...); err != nil {
 		otel.Handle(err)
 	}

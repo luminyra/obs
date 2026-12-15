@@ -4,6 +4,8 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+- Release the Prometheus lock before writes, share a bounded shutdown deadline, clean up failed setup, tolerate missing proxy instruments and classify successful Dove handlers by their return value.
+
 ## [otelmemo 0.3.0] - 2026-12-15
 
 - Export shared cache hits, misses, failures and invalidation counters with memo v0.5.0.

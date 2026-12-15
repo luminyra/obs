@@ -19,6 +19,8 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
   <img src="https://images.luminyra.dev/luminyra/github/obs/cover-v4.webp" alt="A magnifying glass enlarges one point on a trace." width="640">
 </p>
 
+Give telemetry shutdown a deadline. Providers share the remaining time, with a ten-second default. Prometheus scrapes release the collection lock before writing to clients. Dove processing follows the handler result even if its context was canceled.
+
 ## Install
 
 Go 1.27 or later:
@@ -85,7 +87,11 @@ Configure an OpenTelemetry SDK tracer provider so requests without an upstream t
 
 ```go
 tp := sdktrace.NewTracerProvider()
-defer tp.Shutdown(context.Background())
+defer func() {
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    _ = tp.Shutdown(ctx)
+}()
 ins := telemetry.New(telemetry.WithTracerProvider(tp))
 
 mux := http.NewServeMux()
@@ -162,7 +168,12 @@ reader, err := autoexport.NewMetricReader(ctx)       // OTEL_METRICS_EXPORTER
 tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(spans), sdktrace.WithResource(res))
 mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(res))
 ins := telemetry.New(telemetry.WithTracerProvider(tp), telemetry.WithMeterProvider(mp))
-defer func() { _ = tp.Shutdown(context.Background()); _ = mp.Shutdown(context.Background()) }()
+defer func() {
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    _ = tp.Shutdown(ctx)
+    _ = mp.Shutdown(ctx)
+}()
 ```
 
 ### Serve metrics to Prometheus
@@ -412,7 +423,11 @@ ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger
 if err != nil {
 	return err
 }
-defer ins.Shutdown(context.Background())
+defer func() {
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    _ = ins.Shutdown(ctx)
+}()
 ```
 
 `Setup` builds the SDK a service usually wants: spans batched to an OTLP/gRPC collector and sampled by trace ID, following the caller's decision; metrics, with the Go runtime metrics, exported every `metric_interval` and, with `prometheus` set, served on each scrape of `ins.PrometheusHandler()`; with `otlp_logs` set, the records of `ins.LogHandler` batched to the collector; and a resource with the service name and version, read from the build unless `WithService` sets them, which `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override. Without an endpoint, requests are still traced so that their logs share a `trace_id`, but nothing is exported. `Shutdown` flushes and stops what `Setup` built; a container such as ioc calls it on close, and calls after the first return nil.

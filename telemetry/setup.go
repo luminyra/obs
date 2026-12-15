@@ -98,8 +98,12 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 // Setup builds the OpenTelemetry SDK that cfg describes and returns
 // Instruments that use it:
 //
-//	ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
-//	defer ins.Shutdown(context.Background())
+//		ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
+//		defer func() {
+//	    stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+//	    defer cancel()
+//	    _ = ins.Shutdown(stop)
+//	}()
 //
 // Spans are batched and sampled by trace ID, following the parent's
 // decision; metrics are exported every MetricInterval and, with
@@ -115,6 +119,10 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 // are recorded only for Prometheus. Apart from WithErrorLogger, Setup changes no global
 // state.
 func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, error) {
+	return setupRuntime(ctx, cfg, RecordRuntime, opts...)
+}
+
+func setupRuntime(ctx context.Context, cfg Config, record func(metric.MeterProvider) error, opts ...SetupOption) (*Instruments, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("telemetry: %w", err)
 	}
@@ -166,6 +174,17 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 		prom = NewPrometheus()
 		readers = append(readers, sdkmetric.WithReader(prom))
 	}
+	traces := sdktrace.NewTracerProvider(traceOpts...)
+	// Spans end before the logs and metrics about them are flushed.
+	shutdowns = append([]func(context.Context) error{traces.Shutdown}, shutdowns...)
+	if len(readers) > 0 {
+		provider := sdkmetric.NewMeterProvider(append(readers, sdkmetric.WithResource(res))...)
+		meters = provider
+		shutdowns = append(shutdowns, provider.Shutdown)
+		if err := record(provider); err != nil {
+			return nil, errors.Join(err, shutdownAll(ctx, shutdowns))
+		}
+	}
 	if len(readers) > 0 || logs != nil {
 		if s.logger != nil {
 			logger := s.logger
@@ -174,17 +193,6 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 			}))
 		}
 	}
-	if len(readers) > 0 {
-		provider := sdkmetric.NewMeterProvider(append(readers, sdkmetric.WithResource(res))...)
-		meters = provider
-		shutdowns = append(shutdowns, provider.Shutdown)
-		if err := RecordRuntime(provider); err != nil {
-			return nil, errors.Join(err, shutdownAll(ctx, shutdowns))
-		}
-	}
-	traces := sdktrace.NewTracerProvider(traceOpts...)
-	// Spans end before the logs and metrics about them are flushed.
-	shutdowns = append([]func(context.Context) error{traces.Shutdown}, shutdowns...)
 	ins := New(WithTracerProvider(traces), WithMeterProvider(meters))
 	if logs != nil {
 		ins.logs = logs
@@ -201,8 +209,17 @@ func Setup(ctx context.Context, cfg Config, opts ...SetupOption) (*Instruments, 
 // shutdownAll runs each shutdown in order and joins their errors.
 func shutdownAll(ctx context.Context, shutdowns []func(context.Context) error) error {
 	var errs []error
-	for _, shutdown := range shutdowns {
-		errs = append(errs, shutdown(ctx))
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(10 * time.Second)
+	}
+	for i, shutdown := range shutdowns {
+		// Later providers inherit the time earlier providers did not use.
+		now := time.Now()
+		share := deadline.Sub(now) / time.Duration(len(shutdowns)-i)
+		part, cancel := context.WithDeadline(ctx, now.Add(share))
+		errs = append(errs, shutdown(part))
+		cancel()
 	}
 	return errors.Join(errs...)
 }
@@ -212,7 +229,8 @@ func shutdownAll(ctx context.Context, shutdowns []func(context.Context) error) e
 // providers the application owns. A container such as
 // github.com/luminyra/ioc calls it on close. Only the first call does the
 // work; later calls wait for it to finish and return nil, so a deferred
-// Shutdown and a container's may both run.
+// Shutdown and a container's may both run. The providers share the remaining
+// deadline, defaulting to ten seconds when ctx has none.
 func (ins *Instruments) Shutdown(ctx context.Context) error {
 	if ins.shutdown == nil {
 		return nil
