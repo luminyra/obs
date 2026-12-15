@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-15
+
+Released as `v0.1.3`.
+
 - otelmemo reports memo.remote.errors by op. Sum across get, set, delete and publish to retain existing totals.
 
 - Release the Prometheus lock before writes, share a bounded shutdown deadline, clean up failed setup, tolerate missing proxy instruments and classify successful Dove handlers by their return value.
