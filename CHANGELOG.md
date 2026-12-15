@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [oteltick 0.1.0, oteltide 0.1.0, otelhail 0.1.0] - 2026-12-15
+
+Released as `oteltick/v0.1.0`, `oteltide/v0.1.0`, `otelhail/v0.1.0`.
+
 - New module `oteltick`: `Observe` records `tick.runs` by outcome, `tick.run.duration` and `tick.run.delay` from a scheduler's events; `Job` and `Handler` give each run a root span with `tick.job`, `tick.scheduled` and `tick.entry`.
 - New module `oteltide`: `Observe` records `tide.processes.started`, `tide.transitions` and `tide.processes.finished` and adds `tide.start` and `tide.transition` events to the span of the context that made the change.
 - New module `otelhail`: `Inject` and `Extract` carry the trace context from `Enqueue` to delivery, `Middleware` traces each attempt as a client span, and `OnOutcome` records `hail.events`, `hail.attempt.duration` and `hail.event.age`.
