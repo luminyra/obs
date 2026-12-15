@@ -70,6 +70,11 @@ func ObserveAll(ins *telemetry.Instruments, caches func() iter.Seq2[string, Cach
 		errs = append(errs, err)
 		return g
 	}
+	remoteHits := counter("memo.remote.hits", "{key}", "Shared hits.")
+	remoteMisses := counter("memo.remote.misses", "{key}", "Shared misses.")
+	remoteErrors := counter("memo.remote.errors", "{error}", "Remote operation failures.")
+	invalidationsSent := counter("memo.invalidations.sent", "{key}", "Invalidated keys published.")
+	invalidationsReceived := counter("memo.invalidations.received", "{key}", "Invalidated keys received.")
 	requests := counter("cache.requests", "{request}", "Cache lookups by Get and GetMany, by result.")
 	loads := counter("cache.loads", "{load}", "Loader calls, by result.")
 	evictions := counter("cache.evictions", "{entry}", "Entries removed for space or because they expired.")
@@ -82,17 +87,23 @@ func ObserveAll(ins *telemetry.Instruments, caches func() iter.Seq2[string, Cach
 	}
 	return m.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		for name, cache := range caches() {
-			observe(o, name, cache, requests, loads, evictions, entries, cost, loadTime)
+			observe(o, name, cache, remoteHits, remoteMisses, remoteErrors, invalidationsSent, invalidationsReceived, requests, loads, evictions, entries, cost, loadTime)
 		}
 		return nil
-	}, requests, loads, loadTime, evictions, entries, cost)
+	}, remoteHits, remoteMisses, remoteErrors, invalidationsSent, invalidationsReceived, requests, loads, loadTime, evictions, entries, cost)
 }
 
-func observe(o metric.Observer, name string, cache Cache, requests, loads, evictions metric.Int64ObservableCounter,
+func observe(o metric.Observer, name string, cache Cache, remoteHits, remoteMisses, remoteErrors, invalidationsSent, invalidationsReceived, requests, loads, evictions metric.Int64ObservableCounter,
 	entries, cost metric.Int64ObservableGauge, loadTime metric.Float64ObservableCounter) {
 	n := NameKey.String(name)
 	all := metric.WithAttributeSet(attribute.NewSet(n))
 	st := cache.Stats()
+	o.ObserveInt64(remoteHits, clamp(st.RemoteHits), all)
+	o.ObserveInt64(remoteMisses, clamp(st.RemoteMisses), all)
+	o.ObserveInt64(remoteErrors, clamp(st.RemoteErrors), all)
+	o.ObserveInt64(invalidationsSent, clamp(st.InvalidationsSent), all)
+	o.ObserveInt64(invalidationsReceived, clamp(st.InvalidationsReceived), all)
+
 	o.ObserveInt64(requests, clamp(st.Hits), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("hit"))))
 	o.ObserveInt64(requests, clamp(st.Misses), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("miss"))))
 	o.ObserveInt64(loads, clamp(st.LoadSuccesses), metric.WithAttributeSet(attribute.NewSet(n, ResultKey.String("success"))))

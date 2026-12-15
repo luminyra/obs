@@ -3,7 +3,7 @@ module github.com/luminyra/obs/otelmemo
 go 1.27
 
 require (
-	github.com/luminyra/memo v0.4.0
+	github.com/luminyra/memo v0.5.0
 	github.com/luminyra/obs/telemetry v0.5.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0

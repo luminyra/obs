@@ -157,3 +157,27 @@ func TestObserveAll(t *testing.T) {
 		t.Errorf("recorded %v", got)
 	}
 }
+
+type distributed struct{ Cache }
+
+func (distributed) Stats() memo.Stats {
+	return memo.Stats{RemoteHits: 1, RemoteMisses: 2, RemoteErrors: 3, InvalidationsSent: 4, InvalidationsReceived: 5}
+}
+func TestDistributed(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	defer mp.Shutdown(context.Background())
+	c, _ := memo.New(memo.Config[int, int]{Capacity: 1})
+	defer c.Close()
+	reg, err := Observe(telemetry.New(telemetry.WithMeterProvider(mp)), "sessions", distributed{c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Unregister()
+	got := collect(t, reader)
+	for i, k := range []string{"memo.remote.hits", "memo.remote.misses", "memo.remote.errors", "memo.invalidations.sent", "memo.invalidations.received"} {
+		if got[k]["cache.name=sessions,"] != float64(i+1) {
+			t.Fatal(k, got[k])
+		}
+	}
+}

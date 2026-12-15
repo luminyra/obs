@@ -294,8 +294,15 @@ The metrics are read from `Cache.Stats` on each collection, so lookups cost noth
 | `cache.evictions` | `cache_evictions_total` | `cache.eviction.reason` `size` or `expired` |
 | `cache.entries` | `cache_entries` | |
 | `cache.cost` | `cache_cost` | total cost, as the Weigher reports it |
+| `memo.remote.hits` | `memo_remote_hits_total` | Shared hits |
+| `memo.remote.misses` | `memo_remote_misses_total` | Shared misses |
+| `memo.remote.errors` | `memo_remote_errors_total` | Remote operation failures |
+| `memo.invalidations.sent` | `memo_invalidations_sent_total` | Invalidated keys published |
+| `memo.invalidations.received` | `memo_invalidations_received_total` | Invalidated keys received |
 
 The hit ratio is `rate(cache_requests_total{cache_result="hit"}[5m]) / rate(cache_requests_total[5m])`.
+
+These counters carry `cache.name`. The adapter samples Stats and emits no per-operation spans. Instrument the client for remote traces.
 
 Where caches come and go, such as per route of a gateway whose configuration reloads, register once with `otelmemo.ObserveAll(ins, caches)`, where `caches` returns an `iter.Seq2[string, otelmemo.Cache]` of the current ones; each collection then reports exactly those.
 

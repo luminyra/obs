@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [otelmemo 0.3.0] - 2026-12-15
+
+- Export shared cache hits, misses, failures and invalidation counters with memo v0.5.0.
+
 ## [otelmemo 0.2.0] - 2026-12-15
 
 Released as `otelmemo/v0.2.0` and `otelresil/v0.2.0`.
