@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/obs/logo-v4.webp" alt="A magnifying glass." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/obs/logo-v5.webp" alt="A magnifying glass following a trail of coral dots." width="96" height="96">
 
 # obs
 
