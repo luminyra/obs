@@ -307,7 +307,7 @@ The metrics are read from `Cache.Stats` on each collection, so lookups cost noth
 | `cache.cost` | `cache_cost` | total cost, as the Weigher reports it |
 | `memo.remote.hits` | `memo_remote_hits_total` | Shared hits |
 | `memo.remote.misses` | `memo_remote_misses_total` | Shared misses |
-| `memo.remote.errors` | `memo_remote_errors_total` | Remote operation failures |
+| `memo.remote.errors` | `memo_remote_errors_total` | Remote operation failures by `op` (get, set, delete, publish). Sum across operations for the previous total. |
 | `memo.invalidations.sent` | `memo_invalidations_sent_total` | Invalidated keys published |
 | `memo.invalidations.received` | `memo_invalidations_received_total` | Invalidated keys received |
 

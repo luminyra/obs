@@ -98,8 +98,8 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 // Setup builds the OpenTelemetry SDK that cfg describes and returns
 // Instruments that use it:
 //
-//		ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
-//		defer func() {
+//	ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))
+//	defer func() {
 //	    stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 //	    defer cancel()
 //	    _ = ins.Shutdown(stop)

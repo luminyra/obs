@@ -161,7 +161,7 @@ func TestObserveAll(t *testing.T) {
 type distributed struct{ Cache }
 
 func (distributed) Stats() memo.Stats {
-	return memo.Stats{RemoteHits: 1, RemoteMisses: 2, RemoteErrors: 3, InvalidationsSent: 4, InvalidationsReceived: 5}
+	return memo.Stats{RemoteHits: 1, RemoteMisses: 2, RemoteErrors: 18, RemoteGetErrors: 3, RemoteSetErrors: 4, RemoteDeleteErrors: 5, RemotePublishErrors: 6, InvalidationsSent: 4, InvalidationsReceived: 5}
 }
 func TestDistributed(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
@@ -176,6 +176,17 @@ func TestDistributed(t *testing.T) {
 	defer reg.Unregister()
 	got := collect(t, reader)
 	for i, k := range []string{"memo.remote.hits", "memo.remote.misses", "memo.remote.errors", "memo.invalidations.sent", "memo.invalidations.received"} {
+		if k == "memo.remote.errors" {
+			if len(got[k]) != 4 {
+				t.Fatal(got[k])
+			}
+			for j, op := range []string{"get", "set", "delete", "publish"} {
+				if got[k]["cache.name=sessions,op="+op+","] != float64(j+3) {
+					t.Fatal(k, got[k])
+				}
+			}
+			continue
+		}
 		if got[k]["cache.name=sessions,"] != float64(i+1) {
 			t.Fatal(k, got[k])
 		}

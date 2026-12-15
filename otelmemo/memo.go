@@ -100,7 +100,13 @@ func observe(o metric.Observer, name string, cache Cache, remoteHits, remoteMiss
 	st := cache.Stats()
 	o.ObserveInt64(remoteHits, clamp(st.RemoteHits), all)
 	o.ObserveInt64(remoteMisses, clamp(st.RemoteMisses), all)
-	o.ObserveInt64(remoteErrors, clamp(st.RemoteErrors), all)
+	observeErrors := func(op string, count uint64) {
+		o.ObserveInt64(remoteErrors, clamp(count), metric.WithAttributeSet(attribute.NewSet(n, attribute.String("op", op))))
+	}
+	observeErrors("get", st.RemoteGetErrors)
+	observeErrors("set", st.RemoteSetErrors)
+	observeErrors("delete", st.RemoteDeleteErrors)
+	observeErrors("publish", st.RemotePublishErrors)
 	o.ObserveInt64(invalidationsSent, clamp(st.InvalidationsSent), all)
 	o.ObserveInt64(invalidationsReceived, clamp(st.InvalidationsReceived), all)
 
