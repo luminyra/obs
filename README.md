@@ -469,7 +469,7 @@ Run the [request tracing example](oteldove/example_test.go) with `cd oteldove &&
 
 ```go
 type Config struct {
-	Telemetry telemetry.Config `yaml:"telemetry" env:"TELEMETRY"` // TELEMETRY_OTLP_ENDPOINT, ...
+	Telemetry telemetry.Config `toml:"telemetry" env:"TELEMETRY"` // TELEMETRY_OTLP_ENDPOINT, ...
 }
 
 ins, err := telemetry.Setup(ctx, cfg.Telemetry, telemetry.WithErrorLogger(logger))

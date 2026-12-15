@@ -27,7 +27,7 @@ import (
 )
 
 // Config says where a service sends its traces, metrics and logs. Its tags let
-// github.com/luminyra/conf and YAML decoders fill it; nest it in a
+// github.com/luminyra/conf and TOML decoders fill it; nest it in a
 // service's configuration under env:"TELEMETRY" to read
 // TELEMETRY_OTLP_ENDPOINT and so on. Its zero values mean the defaults that
 // its tags give, so a Config written in code behaves like one loaded with
@@ -36,22 +36,22 @@ type Config struct {
 	// Endpoint is the host:port of an OTLP/gRPC collector. Empty exports
 	// nothing, yet requests are still traced, so the records they log share
 	// a trace_id.
-	Endpoint string `yaml:"otlp_endpoint" json:"otlp_endpoint" env:"OTLP_ENDPOINT" usage:"OTLP/gRPC collector host:port; empty exports nothing"`
+	Endpoint string `toml:"otlp_endpoint" json:"otlp_endpoint" env:"OTLP_ENDPOINT" usage:"OTLP/gRPC collector host:port; empty exports nothing"`
 	// Insecure sends to the collector without TLS.
-	Insecure bool `yaml:"otlp_insecure" json:"otlp_insecure" env:"OTLP_INSECURE" usage:"send to the collector without TLS"`
+	Insecure bool `toml:"otlp_insecure" json:"otlp_insecure" env:"OTLP_INSECURE" usage:"send to the collector without TLS"`
 	// SampleRatio is the share of new traces recorded, from 0 to 1, such as
 	// new(0.1). Nil records them all. A request that arrives with a trace
 	// context follows its decision.
-	SampleRatio *float64 `yaml:"trace_sample_ratio" json:"trace_sample_ratio" env:"TRACE_SAMPLE_RATIO" default:"1" usage:"share of new traces recorded, 0 to 1"`
+	SampleRatio *float64 `toml:"trace_sample_ratio" json:"trace_sample_ratio" env:"TRACE_SAMPLE_RATIO" default:"1" usage:"share of new traces recorded, 0 to 1"`
 	// MetricInterval is how often metrics are exported. Zero means 30
 	// seconds.
-	MetricInterval time.Duration `yaml:"metric_interval" json:"metric_interval" env:"METRIC_INTERVAL" default:"30s" usage:"how often metrics are exported"`
+	MetricInterval time.Duration `toml:"metric_interval" json:"metric_interval" env:"METRIC_INTERVAL" default:"30s" usage:"how often metrics are exported"`
 	// Prometheus records metrics for Prometheus to scrape from
 	// [Instruments.PrometheusHandler], with or without an Endpoint.
-	Prometheus bool `yaml:"prometheus" json:"prometheus" env:"PROMETHEUS" usage:"serve metrics for Prometheus to scrape"`
+	Prometheus bool `toml:"prometheus" json:"prometheus" env:"PROMETHEUS" usage:"serve metrics for Prometheus to scrape"`
 	// Logs sends the records of [Instruments.LogHandler] to the collector
 	// as well, batched like spans. It has no effect without an Endpoint.
-	Logs bool `yaml:"otlp_logs" json:"otlp_logs" env:"OTLP_LOGS" usage:"also send log records to the collector"`
+	Logs bool `toml:"otlp_logs" json:"otlp_logs" env:"OTLP_LOGS" usage:"also send log records to the collector"`
 }
 
 // Validate reports a sample ratio outside 0 to 1 or a negative interval.

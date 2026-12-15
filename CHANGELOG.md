@@ -4,6 +4,14 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [telemetry 0.7.0] - 2026-12-16
+
+Released as `telemetry/v0.7.0`.
+
+### Changed
+
+- telemetry: `Config` carries `toml` tags instead of `yaml` tags; requires sl v0.7.0.
+
 ## [oteltick 0.1.0, oteltide 0.1.0, otelhail 0.1.0] - 2026-12-15
 
 Released as `oteltick/v0.1.0`, `oteltide/v0.1.0`, `otelhail/v0.1.0`.
