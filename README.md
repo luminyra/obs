@@ -2,7 +2,7 @@
 
 # obs
 
-Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ctx, ...)` to record the current span's `trace_id` and `span_id`, or any other attribute the context carries, as top-level fields, including inside a `Logger.WithGroup`. Use the optional HTTP and gRPC instrumentation to carry the same trace through downstream calls and record spans and metrics, send logs over OTLP, record Go runtime metrics, and measure the Luminyra libraries a service uses: databases, messaging, caches, resilience policies and long-lived connections.
+Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ctx, ...)` to record the current span's `trace_id` and `span_id`, or any other attribute the context carries, as top-level fields, including inside a `Logger.WithGroup`. Use the optional HTTP and gRPC instrumentation to carry the same trace through downstream calls and record spans and metrics, send logs over OTLP, record Go runtime metrics, and measure the Luminyra libraries a service uses: databases, messaging, caches, resilience policies, long-lived connections, scheduled jobs, durable processes and webhooks.
 
 | Module | Use it for |
 | --- | --- |
@@ -14,6 +14,9 @@ Correlate Go service logs with OpenTelemetry traces. Call `logger.InfoContext(ct
 | `github.com/luminyra/obs/otelmemo` | Record memo cache hits, misses, loads, evictions and size. |
 | `github.com/luminyra/obs/otelresil` | Record resil calls by outcome and rejection reason, breaker states, retries, adaptive limits, load shedding, ejections and bans. |
 | `github.com/luminyra/obs/otelmoor` | Record moor connections, their duration, why they end, and dropped messages. |
+| `github.com/luminyra/obs/oteltick` | Trace each run of a tick job and record runs by outcome, their duration and how late they start. |
+| `github.com/luminyra/obs/oteltide` | Record tide processes started and finished and their transitions, as metrics and span events. |
+| `github.com/luminyra/obs/otelhail` | Carry the trace context of a change to its webhook, trace each delivery attempt and record events by result and age. |
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/obs/cover-v4.webp" alt="A magnifying glass enlarges one point on a trace." width="640">
@@ -39,6 +42,9 @@ go get github.com/luminyra/obs/oteldove
 go get github.com/luminyra/obs/otelmemo
 go get github.com/luminyra/obs/otelresil
 go get github.com/luminyra/obs/otelmoor
+go get github.com/luminyra/obs/oteltick
+go get github.com/luminyra/obs/oteltide
+go get github.com/luminyra/obs/otelhail
 ```
 
 ## Getting started
@@ -371,6 +377,50 @@ server = &moor.Server{Router: router, Auth: auth, Observe: m.Observe}
 
 A platform outside `Config.Platforms` counts as `other` and an empty one as `unknown`, so clients cannot add time series.
 
+### Trace and measure scheduled jobs, processes and webhooks
+
+[`oteltick`](oteltick) records what a tick scheduler does with each occurrence, and gives each run of a wrapped job or handler a span that is the root of its own trace:
+
+```go
+s := &tick.Scheduler{Observe: oteltick.Observe(ins, nil)}
+s.Add(oteltick.Job(ins, tick.Job{Name: "catalog.sync", Schedule: tick.Every(time.Minute), Run: sync}))
+s.Handle("reminder", oteltick.Handler(ins, "reminder", remind))
+```
+
+[`oteltide`](oteltide) counts the transitions a tide engine commits and adds each to the span of the context that made it. Wrap the sweeper with `oteltick.Job`, so that deadline and lease-expiry transitions land on a span too:
+
+```go
+engine, err := tide.New(store, tide.Config{Observe: oteltide.Observe(ins, nil)})
+s.Add(oteltick.Job(ins, engine.SweepJob(time.Second)))
+```
+
+[`otelhail`](otelhail) stores the trace context of each `Enqueue` with the event, continues it in the delivery attempt's client span and counts what came of each event:
+
+```go
+queue, err := hail.NewQueue(db, hail.QueueConfig{Inject: otelhail.Inject(ins)})
+dispatcher, err := hail.NewDispatcher(queue, resolver, hail.DispatcherConfig{
+	Extract:    otelhail.Extract(ins),
+	Middleware: []hail.Middleware{otelhail.Middleware(ins)},
+	OnOutcome:  otelhail.OnOutcome(ins, nil),
+})
+```
+
+Each `Observe` and `OnOutcome` takes the callback the program already had, or nil, and calls it after recording.
+
+| Metric | Prometheus | Attributes |
+| --- | --- | --- |
+| `tick.runs` | `tick_runs_total` | `tick.job`, `tick.outcome` (`succeeded`, `failed`, `timed_out`, `canceled`, `overlapped`, `claimed_elsewhere`) |
+| `tick.run.duration` | `tick_run_duration_seconds` | `tick.job`, `tick.outcome`, runs that started |
+| `tick.run.delay` | `tick_run_delay_seconds` | `tick.job`: scheduled instant to start |
+| `tide.processes.started` | `tide_processes_started_total` | `tide.kind`, `tide.state` |
+| `tide.transitions` | `tide_transitions_total` | `tide.kind`, `tide.event`, `tide.state.from`, `tide.state.to`, `tide.trigger` (`signal`, `deadline`, `lease-expiry`) |
+| `tide.processes.finished` | `tide_processes_finished_total` | `tide.kind`, `tide.state`, the final state |
+| `hail.events` | `hail_events_total` | `hail.result` (`delivered`, `failed`, `expired`, `discarded`, `filtered`), `hail.event.type` |
+| `hail.attempt.duration` | `hail_attempt_duration_seconds` | `hail.result`, `hail.event.type` |
+| `hail.event.age` | `hail_event_age_seconds` | `hail.result`, `hail.event.type`: enqueued to delivered or expired |
+
+Entry IDs, process IDs and keys, tenants and event IDs go on spans and span events only, so the number of series does not grow with them.
+
 ## API at a glance
 
 | Task | API |
@@ -391,6 +441,9 @@ A platform outside `Config.Platforms` counts as `other` and an empty one as `unk
 | memo | `otelmemo.Observe`, `otelmemo.ObserveAll` |
 | resil | `otelresil.New`, `Metrics.Guard`, `Metrics.Count`, `Metrics.NewBreaker`, `Metrics.BreakerConfig`, `Metrics.ObserveBreakers`, `Metrics.Retry`, `Metrics.NewAdaptiveLimiter`, `Metrics.NewShedder`, `Metrics.OutlierConfig`, `Metrics.BanConfig`, `Metrics.SharedLimiterConfig`, `otelresil.Classify` |
 | moor | `otelmoor.New`, `Metrics.Observe` |
+| tick | `oteltick.Observe`, `oteltick.Job`, `oteltick.Handler`, `oteltick.OutcomeName` |
+| tide | `oteltide.Observe` |
+| hail | `otelhail.Inject`, `otelhail.Extract`, `otelhail.Middleware`, `otelhail.OnOutcome` |
 | HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |
 
@@ -471,7 +524,7 @@ The SDK's own aggregation is most of the recording time. Scrape times include th
 
 ## Versioning
 
-Each module is versioned independently. The tag formats are `vX.Y.Z`, `telemetry/vX.Y.Z`, `otelcask/vX.Y.Z`, `oteldove/vX.Y.Z`, `oteltrans/vX.Y.Z`, `otelmemo/vX.Y.Z`, `otelresil/vX.Y.Z` and `otelmoor/vX.Y.Z`; each `telemetry` release requires a tagged root release, and each release of another module requires a tagged `telemetry` release. Until v1.0.0 a minor release may change the API. See the [changelog](CHANGELOG.md) for migrations.
+Each module is versioned independently. The tag formats are `vX.Y.Z`, `telemetry/vX.Y.Z`, `otelcask/vX.Y.Z`, `oteldove/vX.Y.Z`, `oteltrans/vX.Y.Z`, `otelmemo/vX.Y.Z`, `otelresil/vX.Y.Z`, `otelmoor/vX.Y.Z`, `oteltick/vX.Y.Z`, `oteltide/vX.Y.Z` and `otelhail/vX.Y.Z`; each `telemetry` release requires a tagged root release, and each release of another module requires a tagged `telemetry` release. Until v1.0.0 a minor release may change the API. See the [changelog](CHANGELOG.md) for migrations.
 
 ## Contributing
 
