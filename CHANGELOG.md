@@ -4,6 +4,12 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [oteltrans 0.1.2] - 2026-12-15
+
+Released as `oteltrans/v0.1.2`.
+
+- Use bounded telemetry shutdown and release collection locks before writing. Export remote cache errors by operation and classify successful message handlers by return value.
+
 ## [otelmemo 0.4.0, oteldove 0.2.1, otelcask 0.1.2] - 2026-12-15
 
 Released as `otelmemo/v0.4.0`, `oteldove/v0.2.1`, `otelcask/v0.1.2`.
