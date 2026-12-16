@@ -164,6 +164,18 @@ handler := ins.HTTP(gw)
 
 A browser request and its in-process RPC share a trace, and baggage crosses with it. The HTTP handler and the RPC each record their own span. `ins.Propagator()` follows `WithPropagator`, so the gateway injects the same fields that the HTTP and gRPC instrumentation extracts. The [trans observability example](https://github.com/luminyra/trans/tree/main/examples/observability) runs this setup and checks the span parents.
 
+### Call another service
+
+`oteltrans.Client` returns the `rpc.ClientOptions` of a connection to another Luminyra service, for `rpc.Dial` or the `Connect` of a service's SDK. Each call gets a client span that carries the trace to the server, a deadline when it has none, retries of methods the contract marks idempotent, and a breaker per target and method. With the discoverer of `disc/consul.Join`, a `disc:///ward` target follows the instances that pass their checks:
+
+```go
+opts := oteltrans.Client(ins, oteltrans.ClientConfig{
+	Name: "ward", Discoverer: discoverer, Timeout: 3 * time.Second,
+	Metrics: otelresil.New(ins), // retries and breaker states
+})
+client, err := ward.Connect(ward.ClientConfig{Address: "disc:///ward", SecretKeys: keys}, opts)
+```
+
 ### Export to a collector
 
 `telemetry` takes providers and leaves exporting to the SDK. To choose exporters from the standard `OTEL_*` environment variables, build the providers with [`autoexport`](https://pkg.go.dev/go.opentelemetry.io/contrib/exporters/autoexport). Here `res` is the service's `*resource.Resource`, for example from `resource.New(ctx, resource.WithFromEnv())`:

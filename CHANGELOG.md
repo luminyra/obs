@@ -4,6 +4,14 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [oteltrans 0.2.0] - 2026-12-16
+
+Released as `oteltrans/v0.2.0`.
+
+### Added
+
+- oteltrans: `Client` and `ClientConfig` return the `rpc.ClientOptions` of a connection to another service: a client span that carries the trace, a default deadline, retries of idempotent methods and a breaker, with metrics from `otelresil`, and `disc:///` targets resolved by a discoverer. Requires telemetry v0.7.0 and otelresil v0.2.0.
+
 ## [telemetry 0.7.0] - 2026-12-16
 
 Released as `telemetry/v0.7.0`.
