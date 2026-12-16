@@ -4,6 +4,14 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [oteltrans 0.3.0] - 2026-12-16
+
+Released as `oteltrans/v0.3.0`.
+
+### Added
+
+- oteltrans: `ClientConfig.Identity` calls with the mutual TLS and service tokens of a `seal/workload` identity. `NewHTTPClient` returns an HTTP client for another service with a span, retries, a breaker and a deadline per attempt, the identity's TLS and token, and `disc:///` targets. Requires seal v0.8.0 and disc v0.5.0.
+
 ## [oteltrans 0.2.0] - 2026-12-16
 
 Released as `oteltrans/v0.2.0`.

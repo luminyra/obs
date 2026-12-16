@@ -176,6 +176,16 @@ opts := oteltrans.Client(ins, oteltrans.ClientConfig{
 client, err := ward.Connect(ward.ClientConfig{Address: "disc:///ward", SecretKeys: keys}, opts)
 ```
 
+Set `Identity` to a `seal/workload` identity and the connection uses mutual TLS that checks the server is the service `Name`, and sends a ward service token for `Name` when the identity has a secret. `NewHTTPClient` does the same for HTTP: retries, a breaker and a deadline per attempt from `trans`, a client span, the identity's TLS and token, and a `disc:///coffer` target reached as `https://coffer` through the instances the discoverer reports:
+
+```go
+coffer, err := oteltrans.NewHTTPClient(ins, oteltrans.HTTPConfig{
+	Name: "coffer", Target: "disc:///coffer", Discoverer: discoverer, Identity: id,
+})
+defer coffer.Close()
+res, err := coffer.Get(coffer.Origin + "/v1/credentials/" + id)
+```
+
 ### Export to a collector
 
 `telemetry` takes providers and leaves exporting to the SDK. To choose exporters from the standard `OTEL_*` environment variables, build the providers with [`autoexport`](https://pkg.go.dev/go.opentelemetry.io/contrib/exporters/autoexport). Here `res` is the service's `*resource.Resource`, for example from `resource.New(ctx, resource.WithFromEnv())`:
