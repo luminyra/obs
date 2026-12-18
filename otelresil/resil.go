@@ -47,15 +47,20 @@ type Metrics struct {
 
 	mu    sync.Mutex
 	attrs map[attrKey][]metric.AddOption // cached attribute sets, so that recording does not allocate
+	regs  map[regKey]metric.Registration // the callback observing each named policy
 }
 
 type attrKey struct{ policy, outcome, reason, state string }
+
+// regKey names the callback of one policy: a breaker, adaptive limiter or
+// shedder may share a name.
+type regKey struct{ kind, name string }
 
 // New creates the instruments with the meter provider of ins. An
 // instrument the provider refuses is reported to the OpenTelemetry error
 // handler and records nothing, as with the other obs modules.
 func New(ins *telemetry.Instruments) *Metrics {
-	m := &Metrics{meter: ins.MeterProvider().Meter(scope), attrs: map[attrKey][]metric.AddOption{}}
+	m := &Metrics{meter: ins.MeterProvider().Meter(scope), attrs: map[attrKey][]metric.AddOption{}, regs: map[regKey]metric.Registration{}}
 	var errs []error
 	counter := func(name, unit, desc string) metric.Int64Counter {
 		c, err := m.meter.Int64Counter(name, metric.WithUnit(unit), metric.WithDescription(desc))
@@ -187,15 +192,17 @@ func (g *Guarded) Get[T any](ctx context.Context, op func(context.Context) (T, e
 
 // NewBreaker returns a breaker for cfg whose state changes are counted in
 // resil.breaker.transitions and whose state is reported by
-// resil.breaker.state. cfg.OnStateChange, if set, still runs.
+// resil.breaker.state. cfg.OnStateChange, if set, still runs. A later
+// breaker with the same name replaces this one in resil.breaker.state, as
+// when a configuration reloads; [Metrics.Forget] stops reporting it.
 func (m *Metrics) NewBreaker(name string, cfg resil.BreakerConfig) (*resil.Breaker, error) {
 	b, err := resil.NewBreaker(m.BreakerConfig(name, cfg))
 	if err != nil {
 		return nil, err
 	}
-	m.ObserveBreakers(func() iter.Seq2[string, *resil.Breaker] {
+	m.register(regKey{"breaker", name}, m.observeBreakers(func() iter.Seq2[string, *resil.Breaker] {
 		return func(yield func(string, *resil.Breaker) bool) { yield(name, b) }
-	})
+	}), m.breakers)
 	return b, nil
 }
 
@@ -223,7 +230,11 @@ var breakerStates = []resil.State{resil.Closed, resil.Open, resil.HalfOpen}
 // shuts down. Use it where breakers come and go, such as per route of a
 // gateway whose configuration reloads; give each breaker its own name.
 func (m *Metrics) ObserveBreakers(breakers func() iter.Seq2[string, *resil.Breaker]) {
-	m.register(func(_ context.Context, o metric.Observer) error {
+	m.register(regKey{}, m.observeBreakers(breakers), m.breakers)
+}
+
+func (m *Metrics) observeBreakers(breakers func() iter.Seq2[string, *resil.Breaker]) metric.Callback {
+	return func(_ context.Context, o metric.Observer) error {
 		for name, b := range breakers() {
 			current := b.State()
 			for _, st := range breakerStates {
@@ -236,7 +247,7 @@ func (m *Metrics) ObserveBreakers(breakers func() iter.Seq2[string, *resil.Break
 			}
 		}
 		return nil
-	}, m.breakers)
+	}
 }
 
 func (m *Metrics) stateSet(name string, s resil.State) []metric.AddOption {
@@ -252,14 +263,58 @@ func (m *Metrics) stateSet(name string, s resil.State) []metric.AddOption {
 }
 
 // register adds an observation callback, reporting a failure to the
-// OpenTelemetry error handler.
-func (m *Metrics) register(f metric.Callback, instruments ...metric.Observable) {
+// OpenTelemetry error handler. A callback with a key replaces the one
+// registered before with that key, so that a policy rebuilt on each
+// configuration reload is observed once, and the one it replaces can be
+// released.
+func (m *Metrics) register(key regKey, f metric.Callback, instruments ...metric.Observable) {
 	for _, i := range instruments {
 		if i == nil {
 			return // the instrument was refused; New reported it
 		}
 	}
-	if _, err := m.meter.RegisterCallback(f, instruments...); err != nil {
+	reg, err := m.meter.RegisterCallback(f, instruments...)
+	if err != nil {
+		otel.Handle(err)
+	}
+	if key == (regKey{}) {
+		return
+	}
+	m.mu.Lock()
+	old := m.regs[key]
+	if reg != nil {
+		m.regs[key] = reg
+	} else {
+		delete(m.regs, key)
+	}
+	m.mu.Unlock()
+	unregister(old)
+}
+
+// Forget stops reporting the breaker, adaptive limiter and shedder created
+// with name by [Metrics.NewBreaker], [Metrics.NewAdaptiveLimiter] and
+// [Metrics.NewShedder]. Call it when a configuration reload removes the
+// policy; one created again with the same name replaces it without Forget.
+func (m *Metrics) Forget(name string) {
+	m.mu.Lock()
+	var old []metric.Registration
+	for _, kind := range []string{"breaker", "adaptive", "shedder"} {
+		if reg, ok := m.regs[regKey{kind, name}]; ok {
+			old = append(old, reg)
+			delete(m.regs, regKey{kind, name})
+		}
+	}
+	m.mu.Unlock()
+	for _, reg := range old {
+		unregister(reg)
+	}
+}
+
+func unregister(reg metric.Registration) {
+	if reg == nil {
+		return
+	}
+	if err := reg.Unregister(); err != nil {
 		otel.Handle(err)
 	}
 }
@@ -281,14 +336,15 @@ func (m *Metrics) Retry(name string, r resil.Retry) resil.Retry {
 
 // NewAdaptiveLimiter returns an adaptive limiter for cfg whose limit and
 // calls in flight are reported by resil.adaptive.limit and
-// resil.adaptive.inflight.
+// resil.adaptive.inflight. A later limiter with the same name replaces
+// this one in the metrics; [Metrics.Forget] stops reporting it.
 func (m *Metrics) NewAdaptiveLimiter(name string, cfg resil.AdaptiveLimiterConfig) (*resil.AdaptiveLimiter, error) {
 	l, err := resil.NewAdaptiveLimiter(cfg)
 	if err != nil {
 		return nil, err
 	}
 	attrs := metric.WithAttributeSet(attribute.NewSet(PolicyKey.String(name)))
-	m.register(func(_ context.Context, o metric.Observer) error {
+	m.register(regKey{"adaptive", name}, func(_ context.Context, o metric.Observer) error {
 		o.ObserveInt64(m.limits, int64(l.Limit()), attrs)
 		o.ObserveInt64(m.inflight, int64(l.Inflight()), attrs)
 		return nil
@@ -297,14 +353,15 @@ func (m *Metrics) NewAdaptiveLimiter(name string, cfg resil.AdaptiveLimiterConfi
 }
 
 // NewShedder returns a shedder for cfg whose CPU usage is reported by
-// resil.shedder.usage.
+// resil.shedder.usage. A later shedder with the same name replaces this
+// one in the metric; [Metrics.Forget] stops reporting it.
 func (m *Metrics) NewShedder(name string, cfg resil.ShedderConfig) (*resil.Shedder, error) {
 	s, err := resil.NewShedder(cfg)
 	if err != nil {
 		return nil, err
 	}
 	attrs := metric.WithAttributeSet(attribute.NewSet(PolicyKey.String(name)))
-	m.register(func(_ context.Context, o metric.Observer) error {
+	m.register(regKey{"shedder", name}, func(_ context.Context, o metric.Observer) error {
 		o.ObserveFloat64(m.usage, s.Usage(), attrs)
 		return nil
 	}, m.usage)

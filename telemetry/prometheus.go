@@ -338,7 +338,7 @@ func (p *Prometheus) scopeLabels(sm *metricdata.ScopeMetrics) []byte {
 	for _, kv := range sm.Scope.Attributes.ToSlice() {
 		name := "otel_scope_" + p.label(string(kv.Key))
 		if !reservedScopeLabel(name) {
-			b = appendLabel(b, name, kv.Value.Emit())
+			b = appendLabel(b, name, formatValue(kv.Value))
 		}
 	}
 	return b
@@ -353,6 +353,15 @@ func appendLabel(b []byte, name, value string) []byte {
 	b = append(b, '=', '"')
 	b = appendEscaped(b, value, true)
 	return append(b, '"', ',')
+}
+
+// formatValue formats an attribute value as appendValueLabel does, before
+// escaping.
+func formatValue(v attribute.Value) string {
+	if v.Type() == attribute.FLOAT64 {
+		return strconv.FormatFloat(v.AsFloat64(), 'g', -1, 64)
+	}
+	return v.String()
 }
 
 // appendValueLabel is appendLabel for an attribute value, which it
@@ -370,7 +379,7 @@ func appendValueLabel(b []byte, name string, v attribute.Value) []byte {
 	case attribute.BOOL:
 		b = strconv.AppendBool(b, v.AsBool())
 	default:
-		b = appendEscaped(b, v.Emit(), true)
+		b = appendEscaped(b, v.String(), true)
 	}
 	return append(b, '"', ',')
 }
@@ -483,7 +492,7 @@ func (p *Prometheus) appendAttrs(buf []byte, attrs *attribute.Set, scoped bool) 
 	}
 	p.pairs = p.pairs[:0]
 	for i, it := 0, attrs.Iter(); it.Next(); i++ {
-		name, value := p.keys[i], it.Attribute().Value.Emit()
+		name, value := p.keys[i], formatValue(it.Attribute().Value)
 		if scoped && reservedScopeLabel(name) {
 			continue
 		}

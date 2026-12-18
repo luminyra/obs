@@ -346,3 +346,81 @@ func TestObserveBreakers(t *testing.T) {
 		t.Error("a breaker no longer yielded is still reported")
 	}
 }
+
+// countingProvider counts the callbacks registered and not yet unregistered.
+type countingProvider struct {
+	metric.MeterProvider
+	live *int
+}
+
+func (p countingProvider) Meter(name string, opts ...metric.MeterOption) metric.Meter {
+	return countingMeter{p.MeterProvider.Meter(name, opts...), p.live}
+}
+
+type countingMeter struct {
+	metric.Meter
+	live *int
+}
+
+func (m countingMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
+	reg, err := m.Meter.RegisterCallback(f, instruments...)
+	if err != nil {
+		return nil, err
+	}
+	*m.live++
+	return countingRegistration{reg, m.live}, nil
+}
+
+type countingRegistration struct {
+	metric.Registration
+	live *int
+}
+
+func (r countingRegistration) Unregister() error {
+	*r.live--
+	return r.Registration.Unregister()
+}
+
+func TestReplaceAndForget(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	var live int
+	m := New(telemetry.New(telemetry.WithMeterProvider(countingProvider{mp, &live})))
+	// A reload builds the policies again under the same names.
+	for range 3 {
+		if _, err := m.NewBreaker("orders", resil.BreakerConfig{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.NewAdaptiveLimiter("orders", resil.AdaptiveLimiterConfig{}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := m.NewShedder("orders", resil.ShedderConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+	}
+	if live != 3 {
+		t.Fatalf("%d callbacks registered after reloads, want 3", live)
+	}
+	m.Forget("orders")
+	if live != 0 {
+		t.Fatalf("%d callbacks registered after Forget, want 0", live)
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, mt := range sm.Metrics {
+			if g, ok := mt.Data.(metricdata.Gauge[int64]); ok && len(g.DataPoints) > 0 {
+				t.Errorf("%s still reported: %v", mt.Name, g.DataPoints)
+			}
+			if g, ok := mt.Data.(metricdata.Gauge[float64]); ok && len(g.DataPoints) > 0 {
+				t.Errorf("%s still reported: %v", mt.Name, g.DataPoints)
+			}
+		}
+	}
+	m.Forget("orders") // nothing left to forget
+}

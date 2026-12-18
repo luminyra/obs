@@ -58,8 +58,8 @@ func (c *HTTPClient) Close() {
 }
 
 // NewHTTPClient returns a client whose requests get a client span that
-// carries the trace, a deadline per attempt, retries of idempotent requests
-// and a circuit breaker, outermost in that order, plus the identity's TLS
+// carries the trace, retries of idempotent requests, a circuit breaker and
+// a deadline per attempt, outermost in that order, plus the identity's TLS
 // and service token.
 func NewHTTPClient(ins *telemetry.Instruments, cfg HTTPConfig) (*HTTPClient, error) {
 	if cfg.Name == "" {

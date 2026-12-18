@@ -325,6 +325,31 @@ func TestPromMetricName(t *testing.T) {
 	}
 }
 
+func TestPromLabelValue(t *testing.T) {
+	for _, tc := range []struct {
+		v    attribute.Value
+		want string
+	}{
+		{attribute.StringValue("a"), "a"},
+		{attribute.Int64Value(-3), "-3"},
+		{attribute.Float64Value(math.Inf(-1)), "-Inf"},
+		{attribute.Float64Value(1e21), "1e+21"},
+		{attribute.BoolValue(true), "true"},
+		{attribute.BoolSliceValue([]bool{true, false}), "[true,false]"},
+		{attribute.Int64SliceValue([]int64{1, 2}), "[1,2]"},
+		{attribute.Float64SliceValue([]float64{1.5, math.Inf(1)}), `[1.5,"Infinity"]`},
+		{attribute.StringSliceValue([]string{"a<b"}), `["a<b"]`},
+	} {
+		if got := formatValue(tc.v); got != tc.want {
+			t.Errorf("formatValue(%v) = %q, want %q", tc.v, got, tc.want)
+		}
+		want := `k="` + strings.ReplaceAll(tc.want, `"`, `\"`) + `",`
+		if got := string(appendValueLabel(nil, "k", tc.v)); got != want {
+			t.Errorf("appendValueLabel(%v) = %s, want %s", tc.v, got, want)
+		}
+	}
+}
+
 func TestSetupPrometheus(t *testing.T) {
 	ins, err := Setup(t.Context(), Config{Prometheus: true}, WithService("orders", "v1"),
 		WithErrorLogger(nil))

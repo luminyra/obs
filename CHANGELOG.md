@@ -4,6 +4,19 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+### Added
+
+- otelresil: `Metrics.Forget` stops reporting the breaker, adaptive limiter and shedder created under a name, for a policy that a configuration reload removes.
+
+### Changed
+
+- telemetry: the Prometheus exporter formats slice attribute values with `attribute.Value.String`, the OpenTelemetry representation for non-OTLP protocols, instead of the deprecated `Emit`: boolean slices read `[true,false]`, string slices are no longer HTML-escaped, and float slices holding infinities or NaN are valid JSON. Scalar values are unchanged.
+
+### Fixed
+
+- otelresil: `NewBreaker`, `NewAdaptiveLimiter` and `NewShedder` replace the callback of an earlier policy with the same name instead of adding one, so a policy rebuilt on each configuration reload no longer keeps the old one alive and reporting stale series.
+- oteltrans: the documentation of `NewHTTPClient` gives the order of its layers as they are: the deadline per attempt is innermost.
+
 ## [oteltrans 0.3.0] - 2026-12-16
 
 Released as `oteltrans/v0.3.0`.
