@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [otelresil 0.3.0, telemetry 0.8.0, oteltrans 0.3.1] - 2026-12-18
+
+Released as `otelresil/v0.3.0`, `telemetry/v0.8.0`, `oteltrans/v0.3.1`.
+
 ### Added
 
 - otelresil: `Metrics.Forget` stops reporting the breaker, adaptive limiter and shedder created under a name, for a policy that a configuration reload removes.
