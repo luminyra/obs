@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+### Changed
+
+- oteltrans: requires trans v0.7.0, rest v0.6.0 and rpc v0.7.0, and builds `NewHTTPClient` from `trans/client` middleware.
+
 ## [otelresil 0.3.0, telemetry 0.8.0, oteltrans 0.3.1] - 2026-12-18
 
 Released as `otelresil/v0.3.0`, `telemetry/v0.8.0`, `oteltrans/v0.3.1`.

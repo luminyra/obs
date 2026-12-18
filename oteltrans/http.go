@@ -11,7 +11,7 @@ import (
 	"github.com/luminyra/obs/telemetry"
 	"github.com/luminyra/resil"
 	"github.com/luminyra/seal/workload"
-	"github.com/luminyra/trans"
+	"github.com/luminyra/trans/client"
 )
 
 // HTTPConfig describes the HTTP calls a service makes to another one.
@@ -31,7 +31,7 @@ type HTTPConfig struct {
 	// Timeout bounds each attempt. Zero means five seconds.
 	Timeout time.Duration
 	// Retry retries failed idempotent requests, and Breaker opens while
-	// calls keep failing, as trans.ClientRetry and trans.ClientBreaker do.
+	// calls keep failing, as client.Retry and client.Breaker do.
 	// Retry.Attempts of one disables retries.
 	Retry   resil.Retry
 	Breaker resil.BreakerConfig
@@ -90,12 +90,12 @@ func NewHTTPClient(ins *telemetry.Instruments, cfg HTTPConfig) (*HTTPClient, err
 		retry = cfg.Metrics.Retry(cfg.Name, retry)
 		breaker = cfg.Metrics.BreakerConfig(cfg.Name, breaker)
 	}
-	var policies []trans.ClientMiddleware
+	var policies []client.Middleware
 	if retry.Attempts != 1 {
-		policies = append(policies, trans.ClientRetry(retry))
+		policies = append(policies, client.Retry(retry))
 	}
-	policies = append(policies, trans.ClientBreaker(breaker), trans.ClientTimeout(cfg.Timeout))
-	rt := trans.ChainClient(cfg.Identity.Transport(base, cfg.Name), policies...)
+	policies = append(policies, client.Breaker(breaker), client.Timeout(cfg.Timeout))
+	rt := client.Chain(cfg.Identity.Transport(base, cfg.Name), policies...)
 	c.Client = &http.Client{
 		Transport: ins.HTTPTransport(rt),
 		// A service answers itself; it does not send callers elsewhere.

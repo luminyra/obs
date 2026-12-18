@@ -9,9 +9,9 @@ require (
 	github.com/luminyra/obs/telemetry v0.7.0
 	github.com/luminyra/resil v0.6.1
 	github.com/luminyra/seal v0.8.0
-	github.com/luminyra/trans v0.6.0
-	github.com/luminyra/trans/rest v0.5.0
-	github.com/luminyra/trans/rpc v0.6.0
+	github.com/luminyra/trans v0.7.0
+	github.com/luminyra/trans/rest v0.6.0
+	github.com/luminyra/trans/rpc v0.7.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
