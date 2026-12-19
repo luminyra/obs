@@ -4,6 +4,14 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [otelcask 0.1.3, oteldove 0.2.2, otelhail 0.1.1, otelmemo 0.4.1, otelmoor 0.1.1, oteltick 0.1.1, oteltide 0.1.1] - 2026-12-19
+
+Released as `otelcask/v0.1.3`, `oteldove/v0.2.2`, `otelhail/v0.1.1`, `otelmemo/v0.4.1`, `otelmoor/v0.1.1`, `oteltick/v0.1.1`, `oteltide/v0.1.1`.
+
+### Changed
+
+- The modules require telemetry v0.8.0 and the latest releases of the packages they instrument: cask v0.6.0, hail v0.8.1, memo v0.9.1, moor v0.4.1 and tide v0.3.1.
+
 ## [oteltrans 0.4.0] - 2026-12-18
 
 Released as `oteltrans/v0.4.0`.
