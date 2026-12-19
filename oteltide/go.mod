@@ -3,8 +3,8 @@ module github.com/luminyra/obs/oteltide
 go 1.27
 
 require (
-	github.com/luminyra/obs/telemetry v0.7.0
-	github.com/luminyra/tide v0.3.0
+	github.com/luminyra/obs/telemetry v0.8.0
+	github.com/luminyra/tide v0.3.1
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -20,7 +20,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
-	github.com/luminyra/cask v0.5.0 // indirect
+	github.com/luminyra/cask v0.6.0 // indirect
 	github.com/luminyra/codec v0.5.0 // indirect
 	github.com/luminyra/coll v0.1.2 // indirect
 	github.com/luminyra/conc v0.4.0 // indirect
