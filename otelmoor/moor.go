@@ -104,32 +104,45 @@ func New(ins *telemetry.Instruments, cfg Config) *Metrics {
 	m.dropped, err = meter.Int64Counter("moor.messages.dropped", metric.WithUnit("{message}"),
 		metric.WithDescription("Cross-node messages that the node's inbox dropped because it fell behind."))
 	errs = append(errs, err)
+	// Each gauge that the provider accepts is observed, also when another
+	// instrument was refused.
+	var observables []metric.Observable
 	conns, err := meter.Int64ObservableGauge("moor.connections", metric.WithUnit("{connection}"),
 		metric.WithDescription("Admitted connections."))
 	errs = append(errs, err)
-	observables := []metric.Observable{conns}
+	countConns := err == nil
+	if countConns {
+		observables = append(observables, conns)
+	}
 	var pending metric.Int64ObservableGauge
+	countPending := false
 	if cfg.Stats != nil {
 		pending, err = meter.Int64ObservableGauge("moor.connections.pending", metric.WithUnit("{connection}"),
 			metric.WithDescription("Connections still authenticating."))
 		errs = append(errs, err)
-		observables = append(observables, pending)
+		if countPending = err == nil; countPending {
+			observables = append(observables, pending)
+		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		otel.Handle(err)
+	}
+	if len(observables) == 0 {
 		return m
 	}
 	_, err = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
-		m.mu.Lock()
-		for k, n := range m.conns {
-			attrs := []attribute.KeyValue{TransportKey.String(k.transport)}
-			if m.platforms != nil {
-				attrs = append(attrs, PlatformKey.String(k.platform))
+		if countConns {
+			m.mu.Lock()
+			for k, n := range m.conns {
+				attrs := []attribute.KeyValue{TransportKey.String(k.transport)}
+				if m.platforms != nil {
+					attrs = append(attrs, PlatformKey.String(k.platform))
+				}
+				o.ObserveInt64(conns, n, metric.WithAttributes(attrs...))
 			}
-			o.ObserveInt64(conns, n, metric.WithAttributes(attrs...))
+			m.mu.Unlock()
 		}
-		m.mu.Unlock()
-		if cfg.Stats != nil {
+		if countPending {
 			o.ObserveInt64(pending, int64(cfg.Stats().Pending))
 		}
 		return nil

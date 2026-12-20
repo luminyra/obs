@@ -113,7 +113,9 @@ func WithErrorLogger(logger *slog.Logger) SetupOption {
 // [RecordRuntime].
 // The resource carries
 // the service name and version, the SDK's attributes and those of
-// OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME, which win. Setup does not
+// OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME, which win; entries of
+// OTEL_RESOURCE_ATTRIBUTES that do not parse are dropped and reported to the
+// WithErrorLogger logger, or the OpenTelemetry error handler. Setup does not
 // connect to the collector; failed exports are reported later and dropped.
 // Without an endpoint, spans are kept for log correlation only, and metrics
 // are recorded only for Prometheus. Apart from WithErrorLogger, Setup changes no global
@@ -135,8 +137,17 @@ func setupRuntime(ctx context.Context, cfg Config, record func(metric.MeterProvi
 		resource.WithAttributes(semconv.ServiceName(s.name), semconv.ServiceVersion(s.version)),
 		resource.WithFromEnv(),
 	)
-	if err != nil {
-		return nil, err
+	if errors.Is(err, resource.ErrPartialResource) {
+		// A malformed OTEL_RESOURCE_ATTRIBUTES costs the attributes it
+		// could not parse, not the service: keep the rest and report it.
+		err = fmt.Errorf("telemetry: resource: %w", err)
+		if s.logger != nil {
+			s.logger.Warn("telemetry resource is incomplete", slog.Any("error", err))
+		} else {
+			otel.Handle(err)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("telemetry: resource: %w", err)
 	}
 	ratio := 1.0
 	if cfg.SampleRatio != nil {
@@ -151,7 +162,7 @@ func setupRuntime(ctx context.Context, cfg Config, record func(metric.MeterProvi
 	if cfg.Endpoint != "" && cfg.Logs {
 		records, err := otlploggrpc.New(ctx, logExporterOptions(cfg)...)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("telemetry: log exporter: %w", err)
 		}
 		logs = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(records)))
 		shutdowns = append(shutdowns, logs.Shutdown)
@@ -159,11 +170,11 @@ func setupRuntime(ctx context.Context, cfg Config, record func(metric.MeterProvi
 	if cfg.Endpoint != "" {
 		spans, err := otlptracegrpc.New(ctx, traceExporterOptions(cfg)...)
 		if err != nil {
-			return nil, errors.Join(err, shutdownAll(ctx, shutdowns))
+			return nil, errors.Join(fmt.Errorf("telemetry: trace exporter: %w", err), shutdownAll(ctx, shutdowns))
 		}
 		values, err := otlpmetricgrpc.New(ctx, metricExporterOptions(cfg)...)
 		if err != nil {
-			return nil, errors.Join(err, spans.Shutdown(ctx), shutdownAll(ctx, shutdowns))
+			return nil, errors.Join(fmt.Errorf("telemetry: metric exporter: %w", err), spans.Shutdown(ctx), shutdownAll(ctx, shutdowns))
 		}
 		traceOpts = append(traceOpts, sdktrace.WithBatcher(spans))
 		interval := cmp.Or(cfg.MetricInterval, defaultMetricInterval)
@@ -182,7 +193,7 @@ func setupRuntime(ctx context.Context, cfg Config, record func(metric.MeterProvi
 		meters = provider
 		shutdowns = append(shutdowns, provider.Shutdown)
 		if err := record(provider); err != nil {
-			return nil, errors.Join(err, shutdownAll(ctx, shutdowns))
+			return nil, errors.Join(fmt.Errorf("telemetry: runtime metrics: %w", err), shutdownAll(ctx, shutdowns))
 		}
 	}
 	if len(readers) > 0 || logs != nil {

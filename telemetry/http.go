@@ -28,6 +28,17 @@ func (ins *Instruments) HTTP(next http.Handler) http.Handler {
 	})
 }
 
+// spanMethod returns the method for a span name: a known method, or "HTTP"
+// for any other, which a client could otherwise choose without bound.
+func spanMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	}
+	return "HTTP"
+}
+
 // routeKey is the context key of the route that SetHTTPRoute records for
 // the request, an *atomic.Pointer[string].
 type routeKey struct{}
@@ -36,13 +47,7 @@ type routeKey struct{}
 // conventions: the route recorded by SetHTTPRoute, else the path of the
 // matched ServeMux pattern, else the method alone.
 func spanName(_ string, r *http.Request) string {
-	method := r.Method
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
-	default:
-		method = "HTTP"
-	}
+	method := spanMethod(r.Method)
 	route := ""
 	if p, ok := r.Context().Value(routeKey{}).(*atomic.Pointer[string]); ok {
 		if set := p.Load(); set != nil {
@@ -126,6 +131,6 @@ func SetHTTPRoute(r *http.Request, route string) {
 		labeler.Add(attr)
 	}
 	span := trace.SpanFromContext(r.Context())
-	span.SetName(r.Method + " " + route)
+	span.SetName(spanMethod(r.Method) + " " + route)
 	span.SetAttributes(attr)
 }

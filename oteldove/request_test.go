@@ -110,6 +110,9 @@ func TestDoveRequestAndResponder(t *testing.T) {
 			(s.Status().Code == codes.Error) != (want.errorType != "") {
 			t.Fatalf("span %d: %s %v %v", i, s.Name(), s.Attributes(), s.Status())
 		}
+		if dest, _ := attrs.Value("messaging.destination.name"); "request "+dest.AsString() != want.name {
+			t.Fatal(s.Attributes())
+		}
 		if id, _ := attrs.Value("messaging.message.id"); (i == 0) != (id.AsString() == "req-1") {
 			t.Fatal(s.Attributes())
 		}
@@ -144,7 +147,7 @@ func TestDoveRequestAndResponder(t *testing.T) {
 		kind, _ := d.Attributes.Value("error.type")
 		remote, _ := d.Attributes.Value("dove.error.remote")
 		got[kind.AsString()] = remote.AsBool()
-		if d.Count != 1 || d.Attributes.HasValue("messaging.message.id") {
+		if d.Count != 1 || d.Attributes.HasValue("messaging.message.id") || d.Attributes.HasValue("messaging.destination.name") {
 			t.Fatal(d)
 		}
 	}

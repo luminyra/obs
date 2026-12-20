@@ -119,8 +119,25 @@ func TestMiddlewarePanic(t *testing.T) {
 		}()
 		_ = h(t.Context(), hail.Delivery{})
 	}()
-	if ended := s.spans.Ended(); len(ended) != 1 || ended[0].Status().Code != codes.Error {
-		t.Errorf("spans = %v", ended)
+	ended := s.spans.Ended()
+	if len(ended) != 1 || ended[0].Status().Code != codes.Error {
+		t.Fatalf("spans = %v", ended)
+	}
+	attrs := attribute.NewSet(ended[0].Attributes()...)
+	if kind, _ := attrs.Value("error.type"); kind.AsString() != "panic" {
+		t.Errorf("error.type = %q, want panic", kind.AsString())
+	}
+}
+
+// A panic with an error keeps the error's chain.
+func TestPanicErrorChain(t *testing.T) {
+	cause := errors.New("cause")
+	err := panicError(cause)
+	if !errors.Is(err, cause) || !errors.Is(err, errPanic) || errorType(err) != "panic" {
+		t.Fatal(err)
+	}
+	if err := panicError("boom"); err.Error() != "panic: boom" {
+		t.Fatal(err)
 	}
 }
 

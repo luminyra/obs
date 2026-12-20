@@ -189,3 +189,26 @@ func TestLateSetupFailurePreservesErrorHandler(t *testing.T) {
 		t.Fatalf("handler lost on setup failure: %v", err)
 	}
 }
+
+// A malformed OTEL_RESOURCE_ATTRIBUTES is reported, not fatal: the service
+// still starts with the attributes that parsed.
+func TestSetupPartialResource(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=prod,broken")
+	var out bytes.Buffer
+	ins, err := Setup(t.Context(), Config{}, WithService("orders", "v1"), WithErrorLogger(slog.New(slog.NewTextHandler(&out, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ins.Shutdown(t.Context())
+	_, span := ins.TracerProvider().Tracer("test").Start(t.Context(), "request")
+	span.End()
+	res := span.(sdktrace.ReadOnlySpan).Resource()
+	name, _ := res.Set().Value("service.name")
+	env, _ := res.Set().Value("deployment.environment")
+	if name.AsString() != "orders" || env.AsString() != "prod" {
+		t.Fatal(res)
+	}
+	if !strings.Contains(out.String(), "telemetry: resource:") {
+		t.Fatalf("the partial resource is not reported: %q", out.String())
+	}
+}

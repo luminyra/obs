@@ -28,7 +28,7 @@ func collect(t *testing.T, reader *sdkmetric.ManualReader) map[string]map[string
 		}
 		key := ""
 		for _, kv := range set.ToSlice() {
-			key += string(kv.Key) + "=" + kv.Value.Emit() + ","
+			key += string(kv.Key) + "=" + kv.Value.String() + ","
 		}
 		out[name][key] = v
 	}

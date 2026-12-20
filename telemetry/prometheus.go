@@ -394,7 +394,7 @@ func (p *Prometheus) renderTarget(buf []byte, res *resource.Resource, openMetric
 		buf = append(buf, "# HELP target_info Target metadata\n# TYPE target_info gauge\n"...)
 	}
 	buf = append(buf, "target_info{"...)
-	buf = p.appendAttrs(buf, res.Set(), false)
+	buf = p.appendAttrs(buf, res.Set(), false, "")
 	buf = trimComma(buf)
 	return append(buf, "} 1\n"...)
 }
@@ -445,9 +445,11 @@ func (p *Prometheus) renderFamily(buf []byte, f *promFamily, openMetrics bool) [
 }
 
 // pointLabels renders the labels of attrs and scope, each followed by a
-// comma, into a buffer that the next call reuses.
-func (p *Prometheus) pointLabels(attrs *attribute.Set, scope []byte) []byte {
-	p.lbuf = append(p.appendAttrs(p.lbuf[:0], attrs, true), scope...)
+// comma, into a buffer that the next call reuses. An attribute named
+// reserved, the le of a histogram bucket or the quantile of a summary, is
+// dropped.
+func (p *Prometheus) pointLabels(attrs *attribute.Set, scope []byte, reserved string) []byte {
+	p.lbuf = append(p.appendAttrs(p.lbuf[:0], attrs, true, reserved), scope...)
 	return p.lbuf
 }
 
@@ -473,8 +475,12 @@ func trimComma(buf []byte) []byte {
 // appendAttrs renders attributes as labels, each followed by a comma.
 // Keys that sanitize to the same label name have their values joined with
 // ";" in the order of the original keys. With scoped set, attributes that
-// would hide a scope label are dropped.
-func (p *Prometheus) appendAttrs(buf []byte, attrs *attribute.Set, scoped bool) []byte {
+// would hide a scope label are dropped, and so are attributes whose label
+// name is empty or reserved, which Prometheus would reject.
+func (p *Prometheus) appendAttrs(buf []byte, attrs *attribute.Set, scoped bool, reserved string) []byte {
+	drop := func(name string) bool {
+		return name == "" || name == reserved || scoped && reservedScopeLabel(name)
+	}
 	p.keys = p.keys[:0]
 	collide := false
 	for it := attrs.Iter(); it.Next(); {
@@ -484,7 +490,7 @@ func (p *Prometheus) appendAttrs(buf []byte, attrs *attribute.Set, scoped bool) 
 	}
 	if !collide {
 		for i, it := 0, attrs.Iter(); it.Next(); i++ {
-			if name := p.keys[i]; !scoped || !reservedScopeLabel(name) {
+			if name := p.keys[i]; !drop(name) {
 				buf = appendValueLabel(buf, name, it.Attribute().Value)
 			}
 		}
@@ -493,7 +499,7 @@ func (p *Prometheus) appendAttrs(buf []byte, attrs *attribute.Set, scoped bool) 
 	p.pairs = p.pairs[:0]
 	for i, it := 0, attrs.Iter(); it.Next(); i++ {
 		name, value := p.keys[i], formatValue(it.Attribute().Value)
-		if scoped && reservedScopeLabel(name) {
+		if drop(name) {
 			continue
 		}
 		if j := slices.IndexFunc(p.pairs, func(pr promPair) bool { return pr.name == name }); j >= 0 {
@@ -522,7 +528,7 @@ func (p *Prometheus) label(key string) string {
 func renderNumbers[N int64 | float64](p *Prometheus, buf []byte, name string, scope []byte, points []metricdata.DataPoint[N], exemplars bool) []byte {
 	for i := range points {
 		dp := &points[i]
-		buf = sample(buf, name, "", p.pointLabels(&dp.Attributes, scope), nil)
+		buf = sample(buf, name, "", p.pointLabels(&dp.Attributes, scope, ""), nil)
 		buf = appendNumber(buf, dp.Value)
 		if exemplars {
 			if j := latestExemplar(dp.Exemplars, -1, nil); j >= 0 {
@@ -538,7 +544,7 @@ func renderHistogram[N int64 | float64](p *Prometheus, buf []byte, name string, 
 	var le []byte
 	for i := range points {
 		dp := &points[i]
-		labels := p.pointLabels(&dp.Attributes, scope)
+		labels := p.pointLabels(&dp.Attributes, scope, "le")
 		var cumulative uint64
 		for b, count := range dp.BucketCounts {
 			cumulative += count
@@ -572,7 +578,7 @@ func (p *Prometheus) renderSummary(buf []byte, name string, scope []byte, points
 	var q []byte
 	for i := range points {
 		dp := &points[i]
-		labels := p.pointLabels(&dp.Attributes, scope)
+		labels := p.pointLabels(&dp.Attributes, scope, "quantile")
 		for _, qv := range dp.QuantileValues {
 			q = append(q[:0], `quantile="`...)
 			q = appendCanonical(q, qv.Quantile, openMetrics)

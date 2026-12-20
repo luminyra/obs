@@ -17,7 +17,8 @@ import (
 // ClientConfig describes the calls a service makes to another one.
 type ClientConfig struct {
 	// Name names the dependency in the retry and breaker metrics, such as
-	// "ward". Empty uses "rpc".
+	// "ward". Empty uses "rpc". It is required with Identity, which checks
+	// the server and asks for service tokens by it.
 	Name string
 	// Discoverer resolves disc:///name targets, such as the one that
 	// github.com/luminyra/disc/consul.Join returns. Nil leaves only plain
@@ -52,7 +53,14 @@ type ClientConfig struct {
 // cfg.Discoverer reports, balanced round robin. With cfg.Identity the
 // connection uses its TLS, so a service SDK's Connect keeps it unless told
 // to connect insecurely.
+//
+// Client panics when cfg.Identity is set and cfg.Name is empty: the server
+// would be checked only against the host dialed, and the service tokens
+// would name no audience.
 func Client(ins *telemetry.Instruments, cfg ClientConfig) rpc.ClientOptions {
+	if cfg.Identity != nil && cfg.Name == "" {
+		panic("oteltrans: ClientConfig.Name is required with an Identity")
+	}
 	name := cfg.Name
 	if name == "" {
 		name = "rpc"

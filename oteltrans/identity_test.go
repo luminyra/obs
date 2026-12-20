@@ -187,3 +187,16 @@ func tlsState(ctx context.Context) *tls.ConnectionState {
 	}
 	return &info.State
 }
+
+// An identity calls the service Name: without one the server check and the
+// token audience would be empty.
+func TestClientIdentityRequiresName(t *testing.T) {
+	ids := identities(t, "bell")
+	ins := telemetry.New()
+	defer func() {
+		if v := recover(); v == nil {
+			t.Fatal("Client accepted an identity without a name")
+		}
+	}()
+	Client(ins, ClientConfig{Identity: ids["bell"]})
+}

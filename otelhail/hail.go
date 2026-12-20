@@ -62,8 +62,8 @@ func Extract(ins *telemetry.Instruments) func(ctx context.Context, headers map[s
 // event type, with the event's ID, type, tenant and attempt and the
 // endpoint's host. An endpoint's answer other than 2xx sets
 // http.response.status_code. A failed attempt sets the span's status to
-// Error and error.type: the status code, the name of a context error, or
-// _OTHER. The trace context is not sent to the endpoint.
+// Error and error.type: the status code, the name of a context error,
+// panic for a recovered panic, or _OTHER. The trace context is not sent to the endpoint.
 func Middleware(ins *telemetry.Instruments) hail.Middleware {
 	tracer := ins.TracerProvider().Tracer(scope)
 	return func(next hail.Handler) hail.Handler {
@@ -80,7 +80,7 @@ func Middleware(ins *telemetry.Instruments) hail.Middleware {
 			ctx, span := tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
 			defer func() {
 				if v := recover(); v != nil {
-					end(span, fmt.Errorf("panic: %v", v))
+					end(span, panicError(v))
 					panic(v)
 				}
 				end(span, err)
@@ -102,8 +102,24 @@ func end(span trace.Span, err error) {
 	span.End()
 }
 
-// errorType returns a low-cardinality error.type.
+// errPanic marks the error that stands for a recovered panic.
+var errPanic = errors.New("panic")
+
+// panicError returns the error recorded for a recovered panic value v. It
+// matches errPanic and, when v is an error, v as well.
+func panicError(v any) error {
+	if err, ok := v.(error); ok {
+		return fmt.Errorf("%w: %w", errPanic, err)
+	}
+	return fmt.Errorf("%w: %v", errPanic, v)
+}
+
+// errorType returns a low-cardinality error.type: "panic" for a recovered
+// panic, the status code, the name of a context error, or _OTHER.
 func errorType(err error) string {
+	if errors.Is(err, errPanic) {
+		return "panic"
+	}
 	if status, ok := errors.AsType[*hail.StatusError](err); ok {
 		return fmt.Sprint(status.Code)
 	}

@@ -33,7 +33,7 @@ func setup(t *testing.T, cfg Config) (*Metrics, func() map[string]float64) {
 		key := func(name string, set attribute.Set) string {
 			var parts []string
 			for _, kv := range set.ToSlice() {
-				parts = append(parts, string(kv.Key)+"="+kv.Value.Emit())
+				parts = append(parts, string(kv.Key)+"="+kv.Value.String())
 			}
 			return name + "{" + strings.Join(parts, ",") + "}"
 		}
@@ -173,4 +173,42 @@ func BenchmarkObserveConnection(b *testing.B) {
 		m.Observe(connected)
 		m.Observe(disconnected)
 	}
+}
+
+// counterRefusingProvider refuses counters and passes the rest to the SDK.
+type counterRefusingProvider struct{ metric.MeterProvider }
+
+func (p counterRefusingProvider) Meter(name string, opts ...metric.MeterOption) metric.Meter {
+	return counterRefusingMeter{p.MeterProvider.Meter(name, opts...)}
+}
+
+type counterRefusingMeter struct{ metric.Meter }
+
+func (counterRefusingMeter) Int64Counter(string, ...metric.Int64CounterOption) (metric.Int64Counter, error) {
+	return nil, errors.New("refused")
+}
+
+// A refused counter costs only that counter: the connection gauge still
+// reports.
+func TestGaugeSurvivesRefusedCounter(t *testing.T) {
+	defer otel.SetErrorHandler(otel.GetErrorHandler())
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {}))
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	m := New(telemetry.New(telemetry.WithMeterProvider(counterRefusingProvider{mp})), Config{})
+	m.Observe(moor.Event{Kind: moor.Connected, Transport: "ws"})
+	m.Observe(moor.Event{Kind: moor.Dropped, Count: 1})
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, mt := range sm.Metrics {
+			if g, ok := mt.Data.(metricdata.Gauge[int64]); ok && mt.Name == "moor.connections" && len(g.DataPoints) == 1 && g.DataPoints[0].Value == 1 {
+				return
+			}
+		}
+	}
+	t.Fatalf("moor.connections not reported: %v", rm)
 }

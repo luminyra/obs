@@ -73,7 +73,7 @@ func goValue(v attribute.Value) any {
 	case attribute.BOOL:
 		return v.AsBool()
 	}
-	return v.Emit()
+	return v.String()
 }
 
 func TestLogHandlerRecord(t *testing.T) {
@@ -243,7 +243,7 @@ func TestLogValue(t *testing.T) {
 		{slog.AnyValue(point{1, 2}), attribute.StringValue("{X:1 Y:2}")},
 	} {
 		if got := value(tc.v); got != tc.want {
-			t.Errorf("value(%v) = %v, want %v", tc.v, got.Emit(), tc.want.Emit())
+			t.Errorf("value(%v) = %v, want %v", tc.v, got.String(), tc.want.String())
 		}
 	}
 }

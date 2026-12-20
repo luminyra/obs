@@ -128,7 +128,7 @@ func TestDoveMiddlewareRecordsDurationsAndErrors(t *testing.T) {
 				if baggage.FromContext(h).Member("tenant").Value() != "west" {
 					t.Fatal("baggage missing")
 				}
-				time.Sleep(time.Second)
+				synctest.Sleep(time.Second)
 				switch result {
 				case "error":
 					return fail
@@ -294,7 +294,9 @@ func TestDoveMemoryGroupAndConcurrentPublish(t *testing.T) {
 				attrs := points[0].Attributes
 				system, _ := attrs.Value("messaging.system")
 				group, _ := attrs.Value("messaging.consumer.group.name")
-				if system.AsString() != "memory" || group.AsString() != "workers" || attrs.HasValue("messaging.message.delivery_count") {
+				template, _ := attrs.Value("messaging.destination.template")
+				if system.AsString() != "memory" || group.AsString() != "workers" || template.AsString() != "jobs" ||
+					attrs.HasValue("messaging.message.delivery_count") || attrs.HasValue("messaging.destination.name") {
 					t.Fatal(attrs)
 				}
 			}
@@ -374,5 +376,56 @@ func TestDovePublisherPassesSystemOn(t *testing.T) {
 		if system, _ := attrs.Value("messaging.system"); system.AsString() != "custom" {
 			t.Fatal(s.Attributes())
 		}
+	}
+}
+
+// Concrete topics, which often carry IDs, stay on the spans: the metrics
+// keep one series however many topics a handler sees.
+func TestDoveMetricsLeaveOutTopics(t *testing.T) {
+	ins, spans, reader := recorded(t)
+	handler := Middleware(ins)(func(context.Context, dove.Message) error { return nil })
+	for _, topic := range []string{"users.1", "users.2", "users.3"} {
+		if err := handler(t.Context(), dove.Message{Topic: topic}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, s := range spans.Ended() {
+		attrs := attribute.NewSet(s.Attributes()...)
+		name, _ := attrs.Value("messaging.destination.name")
+		if want := fmt.Sprintf("users.%d", i+1); name.AsString() != want || s.Name() != "process "+want {
+			t.Fatal(s.Name(), s.Attributes())
+		}
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "messaging.process.count" {
+				continue
+			}
+			n++
+			points := m.Data.(metricdata.Sum[int64]).DataPoints
+			if len(points) != 1 || points[0].Value != 3 || points[0].Attributes.HasValue("messaging.destination.name") {
+				t.Fatal(points)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatal(rm)
+	}
+}
+
+// A panic with an error keeps the error's chain.
+func TestDovePanicErrorChain(t *testing.T) {
+	cause := errors.New("cause")
+	err := panicError(cause)
+	if !errors.Is(err, cause) || !errors.Is(err, errPanic) || errorType(err) != "panic" {
+		t.Fatal(err)
+	}
+	if err := panicError("boom"); err.Error() != "panic: boom" {
+		t.Fatal(err)
 	}
 }

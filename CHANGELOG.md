@@ -4,6 +4,27 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [telemetry 0.8.1, oteltrans 0.5.0, oteldove 0.3.0, otelresil 0.3.1, otelmoor 0.1.2, otelcask 0.1.4, otelhail 0.1.2] - 2026-12-20
+
+Released as `telemetry/v0.8.1`, `oteltrans/v0.5.0`, `oteldove/v0.3.0`, `otelresil/v0.3.1`, `otelmoor/v0.1.2`, `otelcask/v0.1.4`, `otelhail/v0.1.2`.
+
+### Changed
+
+- oteltrans: `Client` panics when `ClientConfig.Identity` is set and `Name` is empty. Before, it checked the server only against the dialed host and asked for service tokens with an empty audience. `NewHTTPClient` already required `Name`.
+- oteldove: concrete topics and subjects, which often carry IDs, are no longer metric attributes. `messaging.process.duration` and `messaging.process.count` carry the subscribed destination from `dove.FromContext` as `messaging.destination.template` instead of `messaging.destination.name`, and `messaging.client.operation.duration` drops the subject. Spans keep `messaging.destination.name`. Dashboards and alerts that group these metrics by `messaging.destination.name` need updating.
+- otelhail: a panic in a delivery sets `error.type` to `panic` instead of `_OTHER`.
+
+### Fixed
+
+- telemetry: a malformed `OTEL_RESOURCE_ATTRIBUTES` no longer stops `Setup`. The entries that parse are kept, and the error goes to the `WithErrorLogger` logger or the OpenTelemetry error handler. Errors returned by `Setup` start with `telemetry:`.
+- telemetry: `SetHTTPRoute` names the span `HTTP <route>` for a method outside the standard set, as the server span already did, so clients cannot vary span names without bound.
+- telemetry: the Prometheus exporter drops attributes that would become an empty label name, an `le` label on a histogram bucket or a `quantile` label on a summary. Prometheus rejects a scrape that contains any of these.
+- otelresil: a `Forget` that runs while a policy with the same name is being registered waits for that registration. Concurrent registrations under one name keep the last one.
+- otelmoor: when the provider refuses an instrument, the `moor.connections` and `moor.connections.pending` gauges that it accepted are still registered.
+- otelcask: `db.operation.batch.size` is set only for batches of two or more rows, as the semantic conventions require.
+- oteldove, otelhail: the error recorded for a panic whose value is an error wraps that error, so it keeps the error chain.
+- otelmemo: the `Observe` documentation lists the `memo.remote.*` and `memo.invalidations.*` metrics (documentation only, no release).
+
 ## [otelcask 0.1.3, oteldove 0.2.2, otelhail 0.1.1, otelmemo 0.4.1, otelmoor 0.1.1, oteltick 0.1.1, oteltide 0.1.1] - 2026-12-19
 
 Released as `otelcask/v0.1.3`, `oteldove/v0.2.2`, `otelhail/v0.1.1`, `otelmemo/v0.4.1`, `otelmoor/v0.1.1`, `oteltick/v0.1.1`, `oteltide/v0.1.1`.

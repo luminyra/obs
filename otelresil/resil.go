@@ -48,6 +48,11 @@ type Metrics struct {
 	mu    sync.Mutex
 	attrs map[attrKey][]metric.AddOption // cached attribute sets, so that recording does not allocate
 	regs  map[regKey]metric.Registration // the callback observing each named policy
+
+	// regMu serializes keyed registrations and Forget, so that the last
+	// policy created under a name is the one observed. It is not mu: the
+	// SDK may run callbacks, which take mu, while RegisterCallback waits.
+	regMu sync.Mutex
 }
 
 type attrKey struct{ policy, outcome, reason, state string }
@@ -273,6 +278,10 @@ func (m *Metrics) register(key regKey, f metric.Callback, instruments ...metric.
 			return // the instrument was refused; New reported it
 		}
 	}
+	if key != (regKey{}) {
+		m.regMu.Lock()
+		defer m.regMu.Unlock()
+	}
 	reg, err := m.meter.RegisterCallback(f, instruments...)
 	if err != nil {
 		otel.Handle(err)
@@ -296,6 +305,8 @@ func (m *Metrics) register(key regKey, f metric.Callback, instruments ...metric.
 // [Metrics.NewShedder]. Call it when a configuration reload removes the
 // policy; one created again with the same name replaces it without Forget.
 func (m *Metrics) Forget(name string) {
+	m.regMu.Lock()
+	defer m.regMu.Unlock()
 	m.mu.Lock()
 	var old []metric.Registration
 	for _, kind := range []string{"breaker", "adaptive", "shedder"} {

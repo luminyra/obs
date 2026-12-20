@@ -36,7 +36,7 @@ func setup(t *testing.T) (*Metrics, func() map[string]float64) {
 		key := func(name string, set attribute.Set) string {
 			var parts []string
 			for _, kv := range set.ToSlice() {
-				parts = append(parts, string(kv.Key)+"="+kv.Value.Emit())
+				parts = append(parts, string(kv.Key)+"="+kv.Value.String())
 			}
 			return name + "{" + strings.Join(parts, ",") + "}"
 		}
@@ -423,4 +423,52 @@ func TestReplaceAndForget(t *testing.T) {
 		}
 	}
 	m.Forget("orders") // nothing left to forget
+}
+
+// hookMeter runs hook inside RegisterCallback, after registering.
+type hookMeter struct {
+	metric.Meter
+	hook func()
+}
+
+func (m hookMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
+	reg, err := m.Meter.RegisterCallback(f, instruments...)
+	m.hook()
+	return reg, err
+}
+
+type hookProvider struct {
+	metric.MeterProvider
+	hook *func()
+}
+
+func (p hookProvider) Meter(name string, opts ...metric.MeterOption) metric.Meter {
+	return hookMeter{p.MeterProvider.Meter(name, opts...), func() { (*p.hook)() }}
+}
+
+// A Forget that runs while a policy under the name is being registered
+// waits for it, so that the policy is not observed after Forget returns.
+func TestForgetDuringRegistration(t *testing.T) {
+	var live int
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader()))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	hook := func() {}
+	m := New(telemetry.New(telemetry.WithMeterProvider(hookProvider{countingProvider{mp, &live}, &hook})))
+	forgotten := make(chan struct{})
+	hook = func() {
+		hook = func() {}
+		go func() { m.Forget("orders"); close(forgotten) }()
+		// Forget must not finish while the registration is in progress.
+		select {
+		case <-forgotten:
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if _, err := m.NewBreaker("orders", resil.BreakerConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	<-forgotten
+	if live != 0 {
+		t.Fatalf("%d callbacks registered after Forget, want 0", live)
+	}
 }

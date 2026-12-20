@@ -48,6 +48,7 @@ func TestCaskHook(t *testing.T) {
 		{cask.Statement{System: "mysql", Op: "rollback"}, "ROLLBACK", nil, ""},
 		{cask.Statement{System: "mysql", Op: "migrate", SQL: "1_create.sql"}, "MIGRATE", nil, ""},
 		{cask.Statement{System: "mysql", Op: "exec", SQL: "# comment only"}, "EXEC", nil, ""},
+		{cask.Statement{System: "sqlite", Op: "insert_all", Table: "users", SQL: "INSERT INTO users (name) VALUES (?)", Rows: 1}, "INSERT users", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			callCtx, done := hook(ctx, tc.stmt)
@@ -65,7 +66,8 @@ func TestCaskHook(t *testing.T) {
 			if v, ok := attrs.Value("db.query.text"); ok != (tc.stmt.SQL != "") || v.AsString() != tc.stmt.SQL {
 				t.Fatalf("query = %v", v)
 			}
-			if got, _ := attrs.Value("db.operation.batch.size"); got.AsInt64() != int64(tc.stmt.Rows) {
+			// A batch of one is no batch: the conventions set the size from two.
+			if got, ok := attrs.Value("db.operation.batch.size"); ok != (tc.stmt.Rows > 1) || ok && got.AsInt64() != int64(tc.stmt.Rows) {
 				t.Fatalf("batch size = %v", got)
 			}
 			if tc.wantType != "" {
@@ -100,7 +102,7 @@ func TestCaskHook(t *testing.T) {
 			}
 		}
 	}
-	if count != 9 || len(errorTypes) != 3 || !errorTypes["CASK_CONFLICT"] || !errorTypes["22012"] || !errorTypes["_OTHER"] {
+	if count != 10 || len(errorTypes) != 3 || !errorTypes["CASK_CONFLICT"] || !errorTypes["22012"] || !errorTypes["_OTHER"] {
 		t.Fatalf("duration samples = %d, error types = %v", count, errorTypes)
 	}
 }

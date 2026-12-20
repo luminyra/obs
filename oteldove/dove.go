@@ -99,7 +99,7 @@ func (p *dovePublisher) send(ctx context.Context, publish func(context.Context, 
 	ctx, span := p.tracer.Start(ctx, operationName("send", topic), trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(attrs...))
 	defer func() {
 		if v := recover(); v != nil {
-			endMessageSpan(span, fmt.Errorf("%w: %v", errPanic, v))
+			endMessageSpan(span, panicError(v))
 			panic(v)
 		}
 		endMessageSpan(span, err)
@@ -177,8 +177,13 @@ func (r *doveRequester) System() string { return r.system }
 // Request starts a client span, sends req with its context and records the outcome.
 func (r *doveRequester) Request(ctx context.Context, req dove.Message) (reply dove.Message, err error) {
 	// A request is sent; waiting for its reply is part of the same operation.
-	attrs := messageAttrs("request", "send", req.Topic, r.system)
+	// The subject goes on the span only: subjects often carry IDs, so the
+	// metric attributes leave it out to keep their cardinality bounded.
+	attrs := messageAttrs("request", "send", "", r.system)
 	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...)}
+	if req.Topic != "" {
+		opts = append(opts, trace.WithAttributes(semconv.MessagingDestinationName(req.Topic)))
+	}
 	if req.ID != "" {
 		opts = append(opts, trace.WithAttributes(semconv.MessagingMessageID(req.ID)))
 	}
@@ -188,7 +193,7 @@ func (r *doveRequester) Request(ctx context.Context, req dove.Message) (reply do
 		v := recover()
 		outcome := err
 		if v != nil {
-			outcome = fmt.Errorf("%w: %v", errPanic, v)
+			outcome = panicError(v)
 		}
 		if outcome != nil {
 			attrs = append(attrs, semconv.ErrorTypeKey.String(errorType(outcome)))
@@ -237,6 +242,15 @@ func endMessageSpan(span trace.Span, err error) {
 
 // errPanic marks the error that stands for a recovered panic.
 var errPanic = errors.New("panic")
+
+// panicError returns the error recorded for a recovered panic value v. It
+// matches errPanic and, when v is an error, v as well.
+func panicError(v any) error {
+	if err, ok := v.(error); ok {
+		return fmt.Errorf("%w: %w", errPanic, err)
+	}
+	return fmt.Errorf("%w: %v", errPanic, v)
+}
 
 // errorType returns a low-cardinality error.type: "panic" for a recovered
 // panic, the errs code, such as DOVE_UNSUPPORTED, the name of a context
@@ -304,11 +318,21 @@ func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware
 		return func(ctx context.Context, msg dove.Message) (err error) {
 			remote := propagator.Extract(ctx, messageHeaders{propagation.MapCarrier(msg.Headers)})
 			info, _ := dove.FromContext(ctx)
-			attrs := messageAttrs("process", "process", msg.Topic, info.System)
+			// The concrete topic goes on the span only. The metrics carry the
+			// subscribed destination, which the code chooses, as
+			// messaging.destination.template, so that IDs in topics do not
+			// multiply their time series.
+			attrs := messageAttrs("process", "process", "", info.System)
 			if info.Group != "" {
 				attrs = append(attrs, semconv.MessagingConsumerGroupName(info.Group))
 			}
+			if info.Topic != "" {
+				attrs = append(attrs, semconv.MessagingDestinationTemplate(info.Topic))
+			}
 			opts := []trace.SpanStartOption{trace.WithSpanKind(kind), trace.WithAttributes(attrs...)}
+			if msg.Topic != "" {
+				opts = append(opts, trace.WithAttributes(semconv.MessagingDestinationName(msg.Topic)))
+			}
 			if msg.ID != "" {
 				opts = append(opts, trace.WithAttributes(semconv.MessagingMessageID(msg.ID)))
 			}
@@ -325,7 +349,7 @@ func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware
 				v := recover()
 				outcome := err
 				if v != nil {
-					outcome = fmt.Errorf("%w: %v", errPanic, v)
+					outcome = panicError(v)
 				}
 				result := "success"
 				if outcome != nil {

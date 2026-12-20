@@ -443,3 +443,34 @@ func TestScrapeWriteUnlocked(t *testing.T) {
 	defer mp.Shutdown(t.Context())
 	serve()
 }
+
+// Attributes that would give a sample a reserved or empty label name are
+// dropped: Prometheus rejects a whole scrape with one such label.
+func TestPrometheusReservedLabels(t *testing.T) {
+	attrs := attribute.NewSet(attribute.String("le", "x"), attribute.String("quantile", "y"), attribute.String("", "z"), attribute.String("route", "/"))
+	rm := metricdata.ResourceMetrics{
+		Resource: resource.NewSchemaless(attribute.String("", "empty")),
+		ScopeMetrics: []metricdata.ScopeMetrics{{Metrics: []metricdata.Metrics{
+			{Name: "latency", Unit: "s", Data: metricdata.Histogram[float64]{
+				Temporality: metricdata.CumulativeTemporality,
+				DataPoints:  []metricdata.HistogramDataPoint[float64]{{Attributes: attrs, Bounds: []float64{1}, BucketCounts: []uint64{1, 0}, Count: 1, Sum: 0.5}},
+			}},
+			{Name: "rpc.duration", Unit: "s", Data: metricdata.Summary{DataPoints: []metricdata.SummaryDataPoint{{
+				Attributes: attrs, Count: 1, Sum: 1, QuantileValues: []metricdata.QuantileValue{{Quantile: 0.5, Value: 1}},
+			}}}},
+		}}},
+	}
+	out := string(NewPrometheus().render(nil, &rm, false))
+	for _, want := range []string{
+		`latency_seconds_bucket{quantile="y",route="/",otel_scope_name="",le="1"} 1`,
+		`latency_seconds_sum{quantile="y",route="/",otel_scope_name=""} 0.5`,
+		`rpc_duration_seconds{le="x",route="/",otel_scope_name="",quantile="0.5"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `{="`) || strings.Contains(out, `,="`) {
+		t.Errorf("reserved or empty label in\n%s", out)
+	}
+}

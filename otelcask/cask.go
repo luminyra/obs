@@ -39,7 +39,8 @@ func Hook(ins *telemetry.Instruments) cask.Hook {
 		opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...)}
 		// The batch size goes on the span only: every distinct value would
 		// start a new duration time series.
-		if stmt.Rows > 0 {
+		// Following the conventions, it is set only for a batch of two or more.
+		if stmt.Rows > 1 {
 			opts = append(opts, trace.WithAttributes(semconv.DBOperationBatchSize(stmt.Rows)))
 		}
 		ctx, span := tracer.Start(ctx, operationName(op, stmt.Table), opts...)

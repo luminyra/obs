@@ -41,6 +41,11 @@ const (
 //	cache.evictions     {entry}    counter, cache.eviction.reason size or expired
 //	cache.entries       {entry}    gauge, entries stored
 //	cache.cost          {cost}     gauge, total cost of the entries, as the Weigher reports it
+//	memo.remote.hits             {key}    counter, hits in the shared tier
+//	memo.remote.misses           {key}    counter, misses in the shared tier
+//	memo.remote.errors           {error}  counter, failed remote operations, by op (get, set, delete, publish)
+//	memo.invalidations.sent      {key}    counter, invalidated keys published
+//	memo.invalidations.received  {key}    counter, invalidated keys received
 //
 // Every metric carries cache.name. The hit ratio is the rate of hits over
 // the rate of cache.requests, and the average load time is

@@ -146,6 +146,19 @@ func TestSetHTTPRoute(t *testing.T) {
 	}
 }
 
+// An unknown method does not reach the span name, which a client could
+// otherwise vary without bound.
+func TestSetHTTPRouteUnknownMethod(t *testing.T) {
+	tel, spans, _ := recorded(t)
+	h := tel.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		SetHTTPRoute(r, "/users/{id}")
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("BREW-7f3a", "/users/7", nil))
+	if ended := spans.Ended(); len(ended) != 1 || ended[0].Name() != "HTTP /users/{id}" {
+		t.Fatalf("spans = %v", ended)
+	}
+}
+
 // A router mounted under a ServeMux prefix keeps its route, also when it
 // copies the request before calling SetHTTPRoute.
 func TestSetHTTPRouteUnderPrefix(t *testing.T) {
