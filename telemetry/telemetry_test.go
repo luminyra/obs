@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -249,6 +252,134 @@ func TestHTTPTransport(t *testing.T) {
 	sc := trace.SpanContextFromContext(remote)
 	if !sc.IsRemote() || sc.TraceID() != ended[0].SpanContext().TraceID() || sc.SpanID() != ended[0].SpanContext().SpanID() {
 		t.Fatalf("backend received traceparent %q", h.Get("Traceparent"))
+	}
+}
+
+// Credentials in a URL reach the server, but neither spans nor metrics.
+func TestHTTPTransportRedactsURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, want string
+		opts               []HTTPTransportOption
+	}{
+		{name: "query", target: "/robot/send?access_token=SECRET&page=2&SECRET&=SECRET&&x=a=SECRET#SECRET",
+			want: "/robot/send?access_token=REDACTED&page=REDACTED&REDACTED&=REDACTED&&x=REDACTED"},
+		{name: "malformed query", target: "/send?key=%zzSECRET;sig=SECRET", want: "/send?key=REDACTED"},
+		{name: "escaped path", target: "/a%2Fb", want: "/a%2Fb"},
+		{name: "path", target: "/services/T0/B0/SECRET?key=SECRET", want: "/REDACTED?key=REDACTED", opts: []HTTPTransportOption{WithRedactedPath()}},
+		{name: "escaped secret path", target: "/bot%2FSECRET", want: "/REDACTED", opts: []HTTPTransportOption{WithRedactedPath()}},
+		{name: "root path", target: "/", want: "/", opts: []HTTPTransportOption{WithRedactedPath()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tel, spans, reader := recorded(t)
+			received := make(chan string, 1)
+			backend := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { received <- r.RequestURI }))
+			defer backend.Close()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, backend.URL+tc.target, strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.URL.User = url.UserPassword("SECRET", "SECRET")
+			sent := req.URL.String()
+			res, err := (&http.Client{Transport: tel.HTTPTransport(nil, tc.opts...)}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			target, _, _ := strings.Cut(tc.target, "#")
+			if got := <-received; got != target {
+				t.Errorf("server received %s, want %s", got, target)
+			}
+			if req.URL.String() != sent || res.Request.URL.String() != sent {
+				t.Errorf("request URL changed to %s, response has %s", req.URL, res.Request.URL)
+			}
+			ended := spans.Ended()
+			if len(ended) != 1 {
+				t.Fatalf("spans = %v", ended)
+			}
+			if !slices.Contains(ended[0].Attributes(), attribute.String("url.full", backend.URL+tc.want)) {
+				t.Errorf("span attributes = %v", ended[0].Attributes())
+			}
+			var rm metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &rm); err != nil {
+				t.Fatal(err)
+			}
+			if recorded := fmt.Sprint(ended[0].Attributes(), ended[0].Name(), rm); strings.Contains(recorded, "SECRET") {
+				t.Errorf("telemetry carries a secret: %s", recorded)
+			}
+		})
+	}
+}
+
+// An opaque URL, which net/http accepts, may hold anything in one string.
+func TestHTTPTransportRedactsOpaqueURL(t *testing.T) {
+	tel, spans, _ := recorded(t)
+	sent := &url.URL{Scheme: "http", Host: "api.example", Opaque: "//api.example/bot/SECRET?key=SECRET"}
+	var got *url.URL
+	base := roundTripper(func(r *http.Request) (*http.Response, error) {
+		got = r.URL
+		return nil, errors.New("down")
+	})
+	req := (&http.Request{Method: http.MethodGet, URL: sent, Header: http.Header{}}).WithContext(t.Context())
+	if _, err := tel.HTTPTransport(base).RoundTrip(req); err == nil || got != sent {
+		t.Fatalf("base received %v, error %v", got, err)
+	}
+	if attrs := spans.Ended()[0].Attributes(); !slices.Contains(attrs, attribute.String("url.full", "http://api.example/REDACTED")) {
+		t.Fatalf("span attributes = %v", attrs)
+	}
+	// A request without a URL is the base transport's to refuse.
+	if _, err := tel.HTTPTransport(base).RoundTrip(&http.Request{Header: http.Header{}}); err == nil || got != nil {
+		t.Fatalf("base received %v, error %v", got, err)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Clients choose the Host header, so it must not create time series.
+func TestHTTPMetricsIgnoreHost(t *testing.T) {
+	tel, spans, reader := recorded(t)
+	h := tel.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		SetHTTPRoute(r, "/users/{id}")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for i := range 3 {
+		r := httptest.NewRequest(http.MethodGet, "/users/7", nil)
+		r.Host = fmt.Sprintf("host-%d.example:%d", i, 8000+i)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	if attrs := spans.Ended()[1].Attributes(); !slices.Contains(attrs, attribute.String("server.address", "host-1.example")) ||
+		!slices.Contains(attrs, attribute.Int("server.port", 8001)) {
+		t.Errorf("span attributes = %v", attrs)
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	check := func(name string, points int, attrs attribute.Set, count uint64) {
+		checked++
+		if points != 1 || count != 3 || attrs.HasValue("server.address") || attrs.HasValue("server.port") {
+			t.Errorf("%s: %d series, the first with %d requests and %v", name, points, count, attrs.ToSlice())
+		}
+		if route, _ := attrs.Value("http.route"); route.AsString() != "/users/{id}" {
+			t.Errorf("%s: attributes %v", name, attrs.ToSlice())
+		}
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch data := m.Data.(type) {
+			case metricdata.Histogram[float64]:
+				check(m.Name, len(data.DataPoints), data.DataPoints[0].Attributes, data.DataPoints[0].Count)
+			case metricdata.Histogram[int64]:
+				check(m.Name, len(data.DataPoints), data.DataPoints[0].Attributes, data.DataPoints[0].Count)
+			default:
+				t.Errorf("unexpected metric %s %T", m.Name, data)
+			}
+		}
+	}
+	if checked != 3 {
+		t.Errorf("checked %d metrics, want the duration and both body sizes", checked)
 	}
 }
 

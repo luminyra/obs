@@ -125,11 +125,15 @@ server := grpc.NewServer(ins.GRPCServerOption())
 conn, err := grpc.NewClient(target, ins.GRPCDialOption(), grpc.WithTransportCredentials(creds))
 ```
 
+The client span records `url.full` with every query value replaced, as in `https://stock.example.com/items?token=REDACTED&page=REDACTED`, and without user information or a fragment, since these may be credentials. For a client whose URLs carry a credential in the path, such as Slack or Feishu webhooks, hide the path too with `ins.HTTPTransport(base, telemetry.WithRedactedPath())`. The request itself is sent unchanged, and no metric carries the URL.
+
 By default, `telemetry.New` uses the global tracer and meter providers and propagates W3C Trace Context and Baggage regardless of the global propagator. Use `WithTracerProvider`, `WithMeterProvider` and `WithPropagator` for per-service configuration; `WithPropagator(otel.GetTextMapPropagator())` follows the global one. The application owns provider shutdown.
 
 ### Name routes and log HTTP access
 
 With `http.ServeMux`, the matched pattern supplies the span name and `http.route` attribute. Middleware between `ins.HTTP` and the mux must pass the request on without copying it for automatic route detection. For other routers, including one mounted under a ServeMux prefix such as `/api/`, call `telemetry.SetHTTPRoute(r, "/api/orders/{id}")` in the matched handler; the span and metrics then use that route instead of the prefix.
+
+The server span carries `server.address` and `server.port`, taken from the `Host` header. The `http.server.*` metrics that `ins.HTTP` records leave them out, because a client could otherwise create a time series per made-up host. Group them by `http.route`, and by the resource attributes for the service.
 
 Place access logging inside the HTTP instrumentation so access records contain the server span. Here `sl` is [`github.com/luminyra/sl`](https://github.com/luminyra/sl); any access logger that logs with the request context works the same way:
 
@@ -466,7 +470,7 @@ Entry IDs, process IDs and keys, tenants and event IDs go on spans and span even
 | tick | `oteltick.Observe`, `oteltick.Job`, `oteltick.Handler`, `oteltick.OutcomeName` |
 | tide | `oteltide.Observe` |
 | hail | `otelhail.Inject`, `otelhail.Extract`, `otelhail.Middleware`, `otelhail.OnOutcome` |
-| HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.SetHTTPRoute` |
+| HTTP | `Instruments.HTTP`, `Instruments.HTTPTransport`, `telemetry.WithRedactedPath`, `telemetry.SetHTTPRoute` |
 | gRPC | `Instruments.GRPCServerOption`, `Instruments.GRPCDialOption`, `Instruments.GRPCServerHandler`, `Instruments.GRPCClientHandler` |
 
 Run `go doc -all` in any module for the full reference and `make examples` for the runnable examples.

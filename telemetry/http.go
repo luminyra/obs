@@ -3,11 +3,13 @@ package telemetry
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -19,8 +21,13 @@ import (
 // the handlers between HTTP and the mux pass the request on without copying
 // it. Install access loggers inside HTTP so their records include the
 // server span.
+//
+// The span carries server.address and server.port, which come from the Host
+// header. The metrics do not: a client chooses the header, so each value it
+// made up would add a time series.
 func (ins *Instruments) HTTP(next http.Handler) http.Handler {
-	opts := append(ins.httpOptions(), otelhttp.WithSpanNameFormatter(spanName))
+	opts := append(ins.httpOptions(), otelhttp.WithSpanNameFormatter(spanName),
+		otelhttp.WithMeterProvider(serverMeterProvider{ins.meterProvider()}))
 	instrumented := otelhttp.NewHandler(next, "http.server", opts...)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), routeKey{}, new(atomic.Pointer[string]))
@@ -66,26 +73,149 @@ func spanName(_ string, r *http.Request) string {
 	return method + " " + route
 }
 
+// serverMeterProvider is a MeterProvider whose histograms leave out the
+// attributes that otelhttp takes from the Host header.
+type serverMeterProvider struct{ metric.MeterProvider }
+
+func (p serverMeterProvider) Meter(name string, opts ...metric.MeterOption) metric.Meter {
+	return serverMeter{p.MeterProvider.Meter(name, opts...)}
+}
+
+type serverMeter struct{ metric.Meter }
+
+func (m serverMeter) Float64Histogram(name string, opts ...metric.Float64HistogramOption) (metric.Float64Histogram, error) {
+	h, err := m.Meter.Float64Histogram(name, opts...)
+	return serverFloat64Histogram{h}, err
+}
+
+func (m serverMeter) Int64Histogram(name string, opts ...metric.Int64HistogramOption) (metric.Int64Histogram, error) {
+	h, err := m.Meter.Int64Histogram(name, opts...)
+	return serverInt64Histogram{h}, err
+}
+
+type serverFloat64Histogram struct{ metric.Float64Histogram }
+
+func (h serverFloat64Histogram) Record(ctx context.Context, v float64, opts ...metric.RecordOption) {
+	h.Float64Histogram.Record(ctx, v, withoutHost(opts))
+}
+
+type serverInt64Histogram struct{ metric.Int64Histogram }
+
+func (h serverInt64Histogram) Record(ctx context.Context, v int64, opts ...metric.RecordOption) {
+	h.Int64Histogram.Record(ctx, v, withoutHost(opts))
+}
+
+// withoutHost returns the attributes of opts except server.address and
+// server.port.
+func withoutHost(opts []metric.RecordOption) metric.MeasurementOption {
+	attrs := metric.NewRecordConfig(opts).Attributes()
+	kept, _ := attrs.Filter(func(kv attribute.KeyValue) bool {
+		return kv.Key != "server.address" && kv.Key != "server.port"
+	})
+	return metric.WithAttributeSet(kept)
+}
+
+// An HTTPTransportOption configures [Instruments.HTTPTransport].
+type HTTPTransportOption func(*transport)
+
+// WithRedactedPath also hides the path of each request in url.full, as in
+// "https://hooks.example.com/REDACTED". Use it for a client whose URLs carry
+// a credential in the path, such as the webhooks of Slack, Feishu and
+// Discord.
+func WithRedactedPath() HTTPTransportOption {
+	return func(t *transport) { t.redactPath = true }
+}
+
 // HTTPTransport wraps an HTTP client transport with a client span and
 // metrics per request, and propagates the trace context to the server.
 // A nil base uses [http.DefaultTransport].
 //
+// The span's url.full attribute never carries the user information, the
+// values of the query or the fragment, which may be credentials: a query is
+// recorded as "?key=REDACTED&page=REDACTED". The path is recorded unless
+// [WithRedactedPath] is given. The request itself is sent unchanged.
+//
 // The returned transport forwards CloseIdleConnections to base when base
 // supports it, and its Unwrap method returns base.
-func (ins *Instruments) HTTPTransport(base http.RoundTripper) http.RoundTripper {
+func (ins *Instruments) HTTPTransport(base http.RoundTripper, opts ...HTTPTransportOption) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return &transport{
-		RoundTripper: otelhttp.NewTransport(base, ins.httpOptions()...),
+	t := &transport{
+		instrumented: otelhttp.NewTransport(restoreURL{base}, ins.httpOptions()...),
 		base:         base,
 	}
+	for _, opt := range opts {
+		opt(t)
+	}
+	return t
 }
 
 // transport is the RoundTripper returned by HTTPTransport.
 type transport struct {
-	http.RoundTripper // the instrumented transport
-	base              http.RoundTripper
+	instrumented http.RoundTripper
+	base         http.RoundTripper
+	redactPath   bool
+}
+
+// RoundTrip shows the instrumentation, which records the URL as it is, a
+// request with a redacted one. restoreURL puts the real URL back before the
+// request reaches the base transport.
+func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL == nil {
+		return t.instrumented.RoundTrip(r)
+	}
+	shown := r.WithContext(context.WithValue(r.Context(), urlKey{}, r.URL))
+	shown.URL = redactURL(r.URL, t.redactPath)
+	return t.instrumented.RoundTrip(shown)
+}
+
+// urlKey is the context key of the URL to send a request to, a *url.URL.
+type urlKey struct{}
+
+// restoreURL is the base transport as the instrumentation sees it.
+type restoreURL struct{ base http.RoundTripper }
+
+func (t restoreURL) RoundTrip(r *http.Request) (*http.Response, error) {
+	if u, ok := r.Context().Value(urlKey{}).(*url.URL); ok {
+		r = r.WithContext(r.Context()) // a copy: a RoundTripper must not change its request
+		r.URL = u
+	}
+	return t.base.RoundTrip(r)
+}
+
+// redacted stands for a value left out of a URL, as the semantic conventions
+// for url.full spell it.
+const redacted = "REDACTED"
+
+// redactURL returns u with the parts that may hold a credential hidden. The
+// scheme and host, which the metrics are recorded with, are kept.
+func redactURL(u *url.URL, path bool) *url.URL {
+	shown := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath, RawQuery: redactQuery(u.RawQuery)}
+	// Opaque replaces the host and path and may hold a query as well.
+	if u.Opaque != "" || path && u.Path != "" && u.Path != "/" {
+		shown.Path, shown.RawPath = "/"+redacted, ""
+	}
+	return shown
+}
+
+// redactQuery hides the values of a raw query and keeps the names. A
+// parameter without a value is hidden as a whole, since it may be a token.
+func redactQuery(query string) string {
+	if query == "" {
+		return ""
+	}
+	params := strings.Split(query, "&")
+	for i, param := range params {
+		name, _, ok := strings.Cut(param, "=")
+		switch {
+		case ok:
+			params[i] = name + "=" + redacted
+		case param != "":
+			params[i] = redacted
+		}
+	}
+	return strings.Join(params, "&")
 }
 
 // CloseIdleConnections closes the idle connections of the base transport,

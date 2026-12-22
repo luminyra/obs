@@ -4,6 +4,22 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [telemetry 0.9.0] - 2026-12-22
+
+Released as `telemetry/v0.9.0`.
+
+### Security
+
+- telemetry: the client spans of `HTTPTransport` no longer export credentials in `url.full`. Every query value is recorded as `REDACTED`, and the fragment is left out. Before, a webhook URL such as `?access_token=...` reached the trace backend whole.
+
+### Added
+
+- telemetry: `WithRedactedPath`, an option of `HTTPTransport`, hides the path in `url.full` as well, for URLs that carry a credential there, such as Slack and Feishu webhooks. `HTTPTransport` now takes options: calls compile as before, but a method value or an interface with the old signature needs updating.
+
+### Changed
+
+- telemetry: the `http.server.*` metrics of `Instruments.HTTP` no longer carry `server.address` and `server.port`. They came from the `Host` header, so a client could create a time series per made-up host until the metric overflowed and real hosts lost theirs. Spans keep both. Dashboards, alerts and recording rules that group or filter `http_server_*` by `server_address` or `server_port` need updating; use `http_route` or the resource attributes.
+
 ## [telemetry 0.8.1, oteltrans 0.5.0, oteldove 0.3.0, otelresil 0.3.1, otelmoor 0.1.2, otelcask 0.1.4, otelhail 0.1.2] - 2026-12-20
 
 Released as `telemetry/v0.8.1`, `oteltrans/v0.5.0`, `oteldove/v0.3.0`, `otelresil/v0.3.1`, `otelmoor/v0.1.2`, `otelcask/v0.1.4`, `otelhail/v0.1.2`.
