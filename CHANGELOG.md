@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [otelcask 0.1.5, oteltick 0.1.2, oteldove 0.3.1, otelhail 0.1.3] - 2026-12-23
+
+Released as `otelcask/v0.1.5`, `oteltick/v0.1.2`, `oteldove/v0.3.1`, `otelhail/v0.1.3`.
+
 ### Fixed
 
 - oteltick: a job that panics ends its span, with the status Error. Before, the scheduler recovered the panic and the span was never ended or exported, so exactly the runs that crashed were missing from the traces.
@@ -11,6 +15,8 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 ### Changed
 
 - otelcask: the hook builds the attributes of a statement once per system, operation, table and error type instead of on every statement, and leaves the query text out of spans that are not recorded. An unsampled statement takes 5 allocations instead of 16, a sampled one 8 instead of 18. Spans and metrics are unchanged.
+- oteldove and otelhail end their spans with `telemetry.End`. No behavior change.
+- The four modules require obs/telemetry v0.10.0; otelcask requires cask v0.8.0, oteltick tick v0.4.0, oteldove dove v0.6.0 and otelhail hail v0.10.0.
 
 ## [telemetry 0.10.0] - 2026-12-23
 
