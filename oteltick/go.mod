@@ -3,7 +3,7 @@ module github.com/luminyra/obs/oteltick
 go 1.27
 
 require (
-	github.com/luminyra/obs/telemetry v0.8.0
+	github.com/luminyra/obs/telemetry v0.9.1-0.20261223063538-ee2f31fa71e0
 	github.com/luminyra/tick v0.3.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0

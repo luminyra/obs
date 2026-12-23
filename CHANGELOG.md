@@ -4,10 +4,6 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
-### Added
-
-- telemetry: `End` ends the span of the function that defers it, also when the function panics, and `ErrPanic` marks the error it passes for a panic. `oteltick`, `oteldove` and `otelhail` share it, so they need this telemetry release.
-
 ### Fixed
 
 - oteltick: a job that panics ends its span, with the status Error. Before, the scheduler recovered the panic and the span was never ended or exported, so exactly the runs that crashed were missing from the traces.
@@ -15,6 +11,14 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 ### Changed
 
 - otelcask: the hook builds the attributes of a statement once per system, operation, table and error type instead of on every statement, and leaves the query text out of spans that are not recorded. An unsampled statement takes 5 allocations instead of 16, a sampled one 8 instead of 18. Spans and metrics are unchanged.
+
+## [telemetry 0.10.0] - 2026-12-23
+
+Released as `telemetry/v0.10.0`.
+
+### Added
+
+- telemetry: `End` ends the span of the function that defers it, also when the function panics, and `ErrPanic` marks the error it passes for a panic. `oteltick`, `oteldove` and `otelhail` share it, so they need this telemetry release.
 
 ## [telemetry 0.9.0] - 2026-12-22
 
