@@ -2,6 +2,7 @@ package otelcask
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/luminyra/cask"
@@ -19,9 +20,24 @@ func TestCaskOperationComments(t *testing.T) {
 		{"sqlite", "/* /* */SELECT 1", "SELECT"},
 		{"mysql", "# comment\r\nUPDATE users SET name = ?", "UPDATE"},
 	} {
-		if got := databaseOperation(cask.Statement{System: tc.system, Op: "query", SQL: tc.sql}); got != tc.want {
+		if got := keyword(cask.Statement{System: tc.system, Op: "QUERY", SQL: tc.sql}); got != tc.want {
 			t.Errorf("%s %q: %s, want %s", tc.system, tc.sql, got, tc.want)
 		}
+	}
+}
+
+// A program that makes up table names must not grow the cache without bound,
+// and its statements are still recorded under their own names.
+func TestCallCacheIsBounded(t *testing.T) {
+	calls := &callCache{calls: make(map[callKey]*call)}
+	for i := range maxCalls + 10 {
+		table := fmt.Sprint("t", i)
+		if c := calls.get(callKey{system: "sqlite", keyword: "select", table: table}); c.name != "SELECT "+table {
+			t.Fatalf("name = %q", c.name)
+		}
+	}
+	if len(calls.calls) != maxCalls {
+		t.Fatalf("%d entries", len(calls.calls))
 	}
 }
 
