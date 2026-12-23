@@ -86,6 +86,13 @@ func TestInstrumentation(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 
+	// The client can have the whole response before the handler returns and
+	// ends the HTTP span. Shutdown waits for the handler.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
 	ended := spans.Ended()
 	byName := map[string]sdktrace.ReadOnlySpan{}
 	for _, s := range ended {
