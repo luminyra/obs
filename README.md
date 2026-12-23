@@ -281,6 +281,16 @@ ctx, end := ins.StartJob(ctx, "catalog.sync", attribute.Int("catalog.sources", n
 end(sync(ctx))
 ```
 
+Where something above recovers a panic of the run, as `tick` does for its jobs, end the span with `telemetry.End` so that a panic ends it too. It hands `end` an error that wraps `telemetry.ErrPanic`, and the panic goes on:
+
+```go
+func run(ctx context.Context) (err error) {
+	ctx, end := ins.StartJob(ctx, "catalog.sync")
+	defer telemetry.End(end, &err)
+	return sync(ctx)
+}
+```
+
 ### Record Go runtime metrics
 
 `telemetry.Setup` records the Go runtime metrics of the OpenTelemetry [semantic conventions](https://opentelemetry.io/docs/specs/semconv/runtime/go-metrics/) wherever its metrics go: `go.memory.used` by `go.memory.type`, `go.memory.limit`, `go.memory.allocated`, `go.memory.allocations`, `go.memory.gc.goal`, `go.goroutine.count`, `go.processor.limit` and `go.config.gogc`. For a meter provider you build, call `telemetry.RecordRuntime(mp)`. The values are read from `runtime/metrics` once per collection, so nothing is recorded between scrapes or exports.
@@ -459,7 +469,7 @@ Entry IDs, process IDs and keys, tenants and event IDs go on spans and span even
 | Setup from configuration | `telemetry.Setup`, `telemetry.Config`, `WithService`, `WithErrorLogger`, `Instruments.Shutdown`, `Instruments.PrometheusHandler` |
 | Prometheus | `telemetry.NewPrometheus`, `Prometheus.ServeHTTP` |
 | Gateway metrics | `Instruments.ProxyMetrics`, `ProxyMetrics.Route`, `ProxyMetrics.Cluster`, `ProxyCluster.Endpoint`, `ProxyRoute.Start`, `ProxyEndpoint.Start`, `ProxyRequest.End`, `ProxyRequest.EndRPC`, `ProxyAttempt.End`, `ProxyAttempt.EndRPC`, `ProxyCluster.Retry`, `ProxyCluster.Error`, `ProxyErrorType`, `ProxyClusterKey` |
-| Background jobs | `Instruments.StartJob` |
+| Background jobs | `Instruments.StartJob`, `End`, `ErrPanic` |
 | Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.TracerProvider`, `Instruments.MeterProvider`, `Instruments.Propagator` |
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |

@@ -78,13 +78,7 @@ func Middleware(ins *telemetry.Instruments) hail.Middleware {
 				name += " " + d.Event.Type
 			}
 			ctx, span := tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
-			defer func() {
-				if v := recover(); v != nil {
-					end(span, panicError(v))
-					panic(v)
-				}
-				end(span, err)
-			}()
+			defer telemetry.End(func(err error) { end(span, err) }, &err)
 			return next(ctx, d)
 		}
 	}
@@ -102,22 +96,10 @@ func end(span trace.Span, err error) {
 	span.End()
 }
 
-// errPanic marks the error that stands for a recovered panic.
-var errPanic = errors.New("panic")
-
-// panicError returns the error recorded for a recovered panic value v. It
-// matches errPanic and, when v is an error, v as well.
-func panicError(v any) error {
-	if err, ok := v.(error); ok {
-		return fmt.Errorf("%w: %w", errPanic, err)
-	}
-	return fmt.Errorf("%w: %v", errPanic, v)
-}
-
 // errorType returns a low-cardinality error.type: "panic" for a recovered
 // panic, the status code, the name of a context error, or _OTHER.
 func errorType(err error) string {
-	if errors.Is(err, errPanic) {
+	if errors.Is(err, telemetry.ErrPanic) {
 		return "panic"
 	}
 	if status, ok := errors.AsType[*hail.StatusError](err); ok {

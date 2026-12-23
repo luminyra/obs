@@ -354,7 +354,7 @@ func TestDoveErrorType(t *testing.T) {
 		{errs.Wrap(errors.New("refused"), "dove: publish", errs.Code.Attr("DOVE_UNSUPPORTED")), "DOVE_UNSUPPORTED"},
 		{fmt.Errorf("publish: %w", context.DeadlineExceeded), "context.DeadlineExceeded"},
 		{context.Canceled, "context.Canceled"},
-		{fmt.Errorf("%w: %v", errPanic, "boom"), "panic"},
+		{fmt.Errorf("%w: %v", telemetry.ErrPanic, "boom"), "panic"},
 		{errors.New("bad payload"), "_OTHER"},
 	} {
 		if got := errorType(tt.err); got != tt.want {
@@ -415,17 +415,5 @@ func TestDoveMetricsLeaveOutTopics(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatal(rm)
-	}
-}
-
-// A panic with an error keeps the error's chain.
-func TestDovePanicErrorChain(t *testing.T) {
-	cause := errors.New("cause")
-	err := panicError(cause)
-	if !errors.Is(err, cause) || !errors.Is(err, errPanic) || errorType(err) != "panic" {
-		t.Fatal(err)
-	}
-	if err := panicError("boom"); err.Error() != "panic: boom" {
-		t.Fatal(err)
 	}
 }

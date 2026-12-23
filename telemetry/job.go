@@ -23,6 +23,9 @@ import (
 //	ctx, end := ins.StartJob(ctx, "catalog.sync")
 //	err := sync(ctx)
 //	end(err)
+//
+// Where something above recovers a panic of the run, defer [End] instead, so
+// that the span ends then too.
 func (ins *Instruments) StartJob(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, func(error)) {
 	opts := []trace.SpanStartOption{trace.WithNewRoot(), trace.WithAttributes(attrs...)}
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {

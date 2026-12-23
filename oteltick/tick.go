@@ -106,19 +106,18 @@ func handle(err error) bool {
 
 // Job returns job with its Run traced: each run is a span named after the
 // job, the root of a trace of its own, as [telemetry.Instruments.StartJob]
-// describes, with tick.job and tick.scheduled. An error that Run returns
-// sets the span's status to Error. A job with a nil Run is returned as it
-// is, so that Scheduler.Add reports it.
+// describes, with tick.job and tick.scheduled. An error that Run returns,
+// or a panic in it, sets the span's status to Error. A job with a nil Run is
+// returned as it is, so that Scheduler.Add reports it.
 func Job(ins *telemetry.Instruments, job tick.Job) tick.Job {
 	if job.Run == nil {
 		return job
 	}
 	run, name := job.Run, job.Name
-	job.Run = func(ctx context.Context) error {
+	job.Run = func(ctx context.Context) (err error) {
 		ctx, end := ins.StartJob(ctx, name, attrs(ctx, name, "")...)
-		err := run(ctx)
-		end(err)
-		return err
+		defer telemetry.End(end, &err)
+		return run(ctx)
 	}
 	return job
 }
@@ -133,11 +132,10 @@ func Handler(ins *telemetry.Instruments, name string, h tick.Handler) tick.Handl
 		return h
 	}
 	run := h.Run
-	h.Run = func(ctx context.Context, f tick.Firing) error {
+	h.Run = func(ctx context.Context, f tick.Firing) (err error) {
 		ctx, end := ins.StartJob(ctx, name, attrs(ctx, name, f.Entry.ID)...)
-		err := run(ctx, f)
-		end(err)
-		return err
+		defer telemetry.End(end, &err)
+		return run(ctx, f)
 	}
 	return h
 }

@@ -129,18 +129,6 @@ func TestMiddlewarePanic(t *testing.T) {
 	}
 }
 
-// A panic with an error keeps the error's chain.
-func TestPanicErrorChain(t *testing.T) {
-	cause := errors.New("cause")
-	err := panicError(cause)
-	if !errors.Is(err, cause) || !errors.Is(err, errPanic) || errorType(err) != "panic" {
-		t.Fatal(err)
-	}
-	if err := panicError("boom"); err.Error() != "panic: boom" {
-		t.Fatal(err)
-	}
-}
-
 func TestOnOutcome(t *testing.T) {
 	s := newSetup(t)
 	var passed int

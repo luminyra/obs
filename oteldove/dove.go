@@ -3,7 +3,6 @@ package oteldove
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -97,13 +96,7 @@ func (p *dovePublisher) send(ctx context.Context, publish func(context.Context, 
 		attrs = append(attrs, semconv.MessagingMessageID(msgs[0].ID))
 	}
 	ctx, span := p.tracer.Start(ctx, operationName("send", topic), trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(attrs...))
-	defer func() {
-		if v := recover(); v != nil {
-			endMessageSpan(span, panicError(v))
-			panic(v)
-		}
-		endMessageSpan(span, err)
-	}()
+	defer telemetry.End(func(err error) { endMessageSpan(span, err) }, &err)
 	out := slices.Clone(msgs)
 	for i := range out {
 		out[i].Headers = injected(ctx, p.propagator, out[i].Headers)
@@ -189,12 +182,7 @@ func (r *doveRequester) Request(ctx context.Context, req dove.Message) (reply do
 	}
 	ctx, span := r.tracer.Start(ctx, operationName("request", req.Topic), opts...)
 	start := time.Now()
-	defer func() {
-		v := recover()
-		outcome := err
-		if v != nil {
-			outcome = panicError(v)
-		}
+	defer telemetry.End(func(outcome error) {
 		if outcome != nil {
 			attrs = append(attrs, semconv.ErrorTypeKey.String(errorType(outcome)))
 			if errors.Is(outcome, dove.ErrRemote) {
@@ -205,10 +193,7 @@ func (r *doveRequester) Request(ctx context.Context, req dove.Message) (reply do
 		}
 		r.duration.RecordSet(ctx, time.Since(start).Seconds(), attribute.NewSet(attrs...))
 		endMessageSpan(span, outcome)
-		if v != nil {
-			panic(v)
-		}
-	}()
+	}, &err)
 	req.Headers = injected(ctx, r.propagator, req.Headers)
 	return r.r.Request(ctx, req)
 }
@@ -240,23 +225,11 @@ func endMessageSpan(span trace.Span, err error) {
 	span.End()
 }
 
-// errPanic marks the error that stands for a recovered panic.
-var errPanic = errors.New("panic")
-
-// panicError returns the error recorded for a recovered panic value v. It
-// matches errPanic and, when v is an error, v as well.
-func panicError(v any) error {
-	if err, ok := v.(error); ok {
-		return fmt.Errorf("%w: %w", errPanic, err)
-	}
-	return fmt.Errorf("%w: %v", errPanic, v)
-}
-
 // errorType returns a low-cardinality error.type: "panic" for a recovered
 // panic, the errs code, such as DOVE_UNSUPPORTED, the name of a context
 // error, or _OTHER.
 func errorType(err error) string {
-	if errors.Is(err, errPanic) {
+	if errors.Is(err, telemetry.ErrPanic) {
 		return "panic"
 	}
 	if code, ok := errs.Code.From(err); ok {
@@ -345,12 +318,7 @@ func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware
 			}
 			ctx, span := tracer.Start(remote, operationName("process", msg.Topic), opts...)
 			start := time.Now()
-			defer func() {
-				v := recover()
-				outcome := err
-				if v != nil {
-					outcome = panicError(v)
-				}
+			defer telemetry.End(func(outcome error) {
 				result := "success"
 				if outcome != nil {
 					result = "error"
@@ -360,10 +328,7 @@ func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware
 				duration.RecordSet(ctx, time.Since(start).Seconds(), set)
 				count.Add(ctx, 1, metric.WithAttributeSet(set))
 				endMessageSpan(span, outcome)
-				if v != nil {
-					panic(v)
-				}
-			}()
+			}, &err)
 			return next(ctx, msg)
 		}
 	}
