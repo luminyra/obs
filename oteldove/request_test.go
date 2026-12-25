@@ -3,6 +3,7 @@ package oteldove
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -144,6 +145,9 @@ func TestDoveRequestAndResponder(t *testing.T) {
 	}
 	got := map[string]bool{}
 	for _, d := range points {
+		if !slices.Equal(d.Bounds, durationBuckets) {
+			t.Fatalf("bounds = %v", d.Bounds)
+		}
 		kind, _ := d.Attributes.Value("error.type")
 		remote, _ := d.Attributes.Value("dove.error.remote")
 		got[kind.AsString()] = remote.AsBool()

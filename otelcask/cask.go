@@ -22,13 +22,18 @@ import (
 
 const caskScope = "github.com/luminyra/obs/otelcask"
 
+// durationBuckets are the bucket boundaries, in seconds, that the database
+// semantic conventions advise. The SDK's defaults are meant for milliseconds.
+var durationBuckets = []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+
 // Hook traces and measures cask statements with the database semantic
 // conventions with the providers of ins. The span includes SQL text as supplied by cask and the
 // batch size. The duration histogram omits both, so that its time series stay
 // bounded by system, operation, table and error type. A query that finds no row is not an error.
 func Hook(ins *telemetry.Instruments) cask.Hook {
 	tracer := ins.TracerProvider().Tracer(caskScope)
-	duration, err := dbconv.NewClientOperationDuration(ins.MeterProvider().Meter(caskScope))
+	duration, err := dbconv.NewClientOperationDuration(ins.MeterProvider().Meter(caskScope),
+		metric.WithExplicitBucketBoundaries(durationBuckets...))
 	if err != nil {
 		otel.Handle(err)
 	}

@@ -8,6 +8,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 - oteldove: `ObserveConnection` records whether a broker connection is up as the gauge `messaging.client.connected`, for services that keep working and stay ready without their broker. Further attributes tell several connections of one service apart.
 
+### Fixed
+
+- otelcask, oteldove: `db.client.operation.duration`, `messaging.client.operation.duration` and `messaging.process.duration` have the bucket boundaries that the semantic conventions advise. Before, they had the SDK's defaults, which are meant for milliseconds: everything under 5 seconds fell into one bucket, so no quantile below that could be read. The series of these histograms get other `le` values.
+
 ## [otelcask 0.1.5, oteltick 0.1.2, oteldove 0.3.1, otelhail 0.1.3] - 2026-12-23
 
 Released as `otelcask/v0.1.5`, `oteltick/v0.1.2`, `oteldove/v0.3.1`, `otelhail/v0.1.3`.
