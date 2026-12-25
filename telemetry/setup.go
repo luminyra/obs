@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"path"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +27,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/resolver"
 )
 
 // Config says where a service sends its traces, metrics and logs. Its tags let
@@ -33,7 +39,8 @@ import (
 // its tags give, so a Config written in code behaves like one loaded with
 // conf.
 type Config struct {
-	// Endpoint is the host:port of an OTLP/gRPC collector. Empty exports
+	// Endpoint is the host:port of an OTLP/gRPC collector, or a gRPC target
+	// such as dns:///collector:4317, without http://. Empty exports
 	// nothing, yet requests are still traced, so the records they log share
 	// a trace_id.
 	Endpoint string `toml:"otlp_endpoint" json:"otlp_endpoint" env:"OTLP_ENDPOINT" usage:"OTLP/gRPC collector host:port; empty exports nothing"`
@@ -54,12 +61,42 @@ type Config struct {
 	Logs bool `toml:"otlp_logs" json:"otlp_logs" env:"OTLP_LOGS" usage:"also send log records to the collector"`
 }
 
-// Validate reports a sample ratio outside 0 to 1 or a negative interval.
+// Validate reports an endpoint that the exporters would not reach, a sample
+// ratio outside 0 to 1 or a negative interval. No error quotes the endpoint.
 func (cfg Config) Validate() error {
 	return veto.All(
+		veto.Field("otlp_endpoint", cfg.Endpoint, collector),
 		veto.Field("trace_sample_ratio", cfg.SampleRatio, veto.Optional(veto.Between(0.0, 1.0))),
 		veto.Field("metric_interval", cfg.MetricInterval, veto.Min[time.Duration](0)),
 	)
+}
+
+// collector accepts the endpoints that the exporters reach: host:port, or a
+// gRPC target. They take http://collector:4317 too, and never send anything.
+// The error leaves out the endpoint, which may hold a password by mistake.
+func collector(endpoint string) error {
+	if endpoint == "" {
+		return nil
+	}
+	invalid := veto.Fail("INVALID_ENDPOINT", "must be the host:port of an OTLP/gRPC collector, such as collector:4317, without http://")
+	if strings.Contains(endpoint, "@") {
+		return invalid
+	}
+	if scheme, _, _ := strings.Cut(endpoint, ":"); resolver.Get(scheme) == nil {
+		_, port, err := net.SplitHostPort(endpoint)
+		if err != nil || strings.ContainsAny(endpoint, "/?#") {
+			return invalid
+		}
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return invalid
+		}
+	}
+	// The client connects only when it is first used.
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return invalid
+	}
+	return conn.Close()
 }
 
 const defaultMetricInterval = 30 * time.Second

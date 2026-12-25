@@ -212,3 +212,24 @@ func TestSetupPartialResource(t *testing.T) {
 		t.Fatalf("the partial resource is not reported: %q", out.String())
 	}
 }
+
+func TestConfigEndpoint(t *testing.T) {
+	for endpoint, ok := range map[string]bool{
+		"": true, "collector:4317": true, "127.0.0.1:4317": true, "[::1]:4317": true,
+		"dns:///collector:4317": true, "passthrough:///collector:4317": true, "unix:///run/collector.sock": true,
+		"http://collector:4317": false, "https://me:SECRET@collector:4317": false, "me:SECRET@collector:4317": false,
+		"dns:///me:SECRET@collector:4317": false, "collector": false, "collector:SECRET": false,
+		"collector:4317/v1/SECRET": false, "SECRET\x7f:4317": false,
+	} {
+		cfg := Config{Endpoint: endpoint}
+		err := cfg.Validate()
+		if (err == nil) != ok || err != nil && (!strings.Contains(err.Error(), "otlp_endpoint must be") || strings.Contains(err.Error(), "SECRET")) {
+			t.Errorf("%q: %v", endpoint, err)
+		}
+		if !ok {
+			if _, err := Setup(t.Context(), cfg); err == nil || strings.Contains(err.Error(), "SECRET") {
+				t.Errorf("Setup with %q: %v", endpoint, err)
+			}
+		}
+	}
+}
