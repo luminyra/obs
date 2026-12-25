@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** telemetry: `Config.Validate`, and so `Setup`, refuses an `otlp_endpoint` that is not `host:port` or a gRPC target such as `dns:///collector:4317`. With `http://collector:4317` a service started and never exported anything: write `collector:4317`, and `otlp_insecure = true` when the collector has no TLS. The error does not quote the endpoint.
+
 ### Added
 
 - oteldove: `ObserveConnection` records whether a broker connection is up as the gauge `messaging.client.connected`, for services that keep working and stay ready without their broker. Further attributes tell several connections of one service apart.
