@@ -473,7 +473,7 @@ Entry IDs, process IDs and keys, tenants and event IDs go on spans and span even
 | Setup | `telemetry.New`, `WithTracerProvider`, `WithMeterProvider`, `WithPropagator`, `Instruments.TracerProvider`, `Instruments.MeterProvider`, `Instruments.Propagator` |
 | cask | `otelcask.Hook` |
 | trans | `oteltrans.Instrumentation` |
-| dove | `oteldove.Publisher`, `oteldove.Middleware`, `oteldove.Requester`, `oteldove.ResponderMiddleware` |
+| dove | `oteldove.Publisher`, `oteldove.Middleware`, `oteldove.ObserveConnection`, `oteldove.Requester`, `oteldove.ResponderMiddleware` |
 | memo | `otelmemo.Observe`, `otelmemo.ObserveAll` |
 | resil | `otelresil.New`, `Metrics.Guard`, `Metrics.Count`, `Metrics.NewBreaker`, `Metrics.BreakerConfig`, `Metrics.ObserveBreakers`, `Metrics.Retry`, `Metrics.NewAdaptiveLimiter`, `Metrics.NewShedder`, `Metrics.OutlierConfig`, `Metrics.BanConfig`, `Metrics.SharedLimiterConfig`, `otelresil.Classify` |
 | moor | `otelmoor.New`, `Metrics.Observe` |
@@ -490,6 +490,8 @@ Run `go doc -all` in any module for the full reference and `make examples` for t
 Wrap the publisher with `oteldove.Publisher(ins, publisher)` and install `oteldove.Middleware(ins)` in the consumer's middleware list. Each ordinary or atomic publish call creates one producer span and injects its context into independent copies of the message headers. A batch with several destinations omits the destination attribute. A consumer span uses the message's trace context as its parent and links any other active local span.
 
 Handler spans include the topic and message ID. Inside a dove consumer, `oteldove.Middleware` reads the system, group and one-based delivery attempt from `dove.FromContext`. The built-in systems are `memory` and `nats`. On the producer side the system comes from the publisher's `System() string` method, which dove's publishers implement and decorators, including `oteldove.Publisher`, pass on; without it the attribute is left out. A failed span's `error.type` is `panic`, the error's `errs` code, `context.DeadlineExceeded`, `context.Canceled` or `_OTHER`. Publishers that assign an ID during transport supply it to the consumer span. The processing histogram `messaging.process.duration` records seconds. The counter `messaging.process.count` counts handler invocations, including retries, with the bounded `messaging.process.result` values `success` and `error`. A panic counts as an error and propagates to the dove consumer. The metrics carry the subscribed destination from `dove.FromContext` as `messaging.destination.template`; concrete topics, message IDs and delivery attempts appear only on spans, so IDs in topics do not multiply the time series.
+
+A service whose events wait in an outbox works on without its broker, so an outage is something to alert on, not a reason to fail readiness and leave service discovery. `oteldove.ObserveConnection(ins, "nats", conn)` records the gauge `messaging.client.connected` for any connection with an `IsConnected() bool` method, such as the one `nats.Connect` returns: 1 while connected and 0 while not, with the `messaging.system` attribute. In Prometheus the series is `messaging_client_connected`. A service with several connections names each, as in `oteldove.ObserveConnection(ins, "nats", conn, attribute.String("messaging.client.id", "events"))`; without a name they share one series, which shows only one of them.
 
 Run the [Memory tracing example](oteldove/example_test.go) with `cd oteldove && go test -run '^ExampleMiddleware$' -v .`.
 
