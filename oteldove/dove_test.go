@@ -194,6 +194,9 @@ func TestDoveMiddlewareRecordsDurationsAndErrors(t *testing.T) {
 						t.Fatal(m.Unit)
 					}
 					for _, d := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+						if !slices.Equal(d.Bounds, durationBuckets) {
+							t.Fatalf("bounds = %v", d.Bounds)
+						}
 						result, _ := d.Attributes.Value("messaging.process.result")
 						if int64(d.Count) != want[result.AsString()] || d.Sum != float64(d.Count) || d.Attributes.HasValue("messaging.system") {
 							t.Fatal(d)

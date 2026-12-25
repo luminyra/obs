@@ -24,6 +24,10 @@ import (
 
 const doveScope = "github.com/luminyra/obs/oteldove"
 
+// durationBuckets are the bucket boundaries, in seconds, that the messaging
+// semantic conventions advise. The SDK's defaults are meant for milliseconds.
+var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
+
 // Publisher traces each Publish call and injects its producer context into
 // every message. It preserves the batch, caller-owned headers and the wrapped
 // publisher's AtomicPublisher capability. A nil publisher returns nil.
@@ -144,7 +148,7 @@ func Requester(ins *telemetry.Instruments, r dove.Requester) dove.Requester {
 		return nil
 	}
 	meter := ins.MeterProvider().Meter(doveScope)
-	duration, err := messagingconv.NewClientOperationDuration(meter)
+	duration, err := messagingconv.NewClientOperationDuration(meter, metric.WithExplicitBucketBoundaries(durationBuckets...))
 	if err != nil {
 		otel.Handle(err)
 	}
@@ -278,7 +282,7 @@ func middleware(ins *telemetry.Instruments, kind trace.SpanKind) dove.Middleware
 	tracer := ins.TracerProvider().Tracer(doveScope)
 	meter := ins.MeterProvider().Meter(doveScope)
 	propagator := ins.Propagator()
-	duration, err := messagingconv.NewProcessDuration(meter)
+	duration, err := messagingconv.NewProcessDuration(meter, metric.WithExplicitBucketBoundaries(durationBuckets...))
 	if err != nil {
 		otel.Handle(err)
 	}

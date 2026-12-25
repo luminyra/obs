@@ -3,6 +3,7 @@ package otelcask
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/luminyra/cask"
@@ -108,6 +109,9 @@ func TestCaskHook(t *testing.T) {
 				t.Fatalf("unexpected metric %s (%s)", m.Name, m.Unit)
 			}
 			for _, point := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+				if !slices.Equal(point.Bounds, durationBuckets) {
+					t.Fatalf("bounds = %v", point.Bounds)
+				}
 				count += point.Count
 				if point.Attributes.HasValue("db.query.text") || point.Attributes.HasValue("db.operation.batch.size") || point.Sum < 0 {
 					t.Fatalf("unexpected measurement %+v", point)
