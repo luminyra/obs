@@ -2,10 +2,12 @@ package oteldove
 
 import (
 	"errors"
+	"maps"
 	"sync/atomic"
 	"testing"
 
 	"github.com/luminyra/obs/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -54,6 +56,27 @@ func TestObserveConnection(t *testing.T) {
 	}
 	if points := connected(t, reader); len(points) != 0 {
 		t.Fatalf("still recorded after Unregister: %+v", points)
+	}
+}
+
+// Connections with a name of their own do not hide each other's outage.
+func TestObserveConnections(t *testing.T) {
+	ins, _, reader := recorded(t)
+	events, jobs := &fakeConn{}, &fakeConn{}
+	events.up.Store(true)
+	for name, conn := range map[string]*fakeConn{"events": events, "jobs": jobs} {
+		if _, err := ObserveConnection(ins, "nats", conn, attribute.String("messaging.client.id", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]int64{}
+	for _, p := range connected(t, reader) {
+		system, _ := p.Attributes.Value("messaging.system")
+		name, _ := p.Attributes.Value("messaging.client.id")
+		got[system.AsString()+" "+name.AsString()] = p.Value
+	}
+	if want := map[string]int64{"nats events": 1, "nats jobs": 0}; !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
