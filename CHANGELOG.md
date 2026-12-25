@@ -4,6 +4,10 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+### Added
+
+- oteldove: `ObserveConnection` records whether a broker connection is up as the gauge `messaging.client.connected`, for services that keep working and stay ready without their broker.
+
 ## [otelcask 0.1.5, oteltick 0.1.2, oteldove 0.3.1, otelhail 0.1.3] - 2026-12-23
 
 Released as `otelcask/v0.1.5`, `oteltick/v0.1.2`, `oteldove/v0.3.1`, `otelhail/v0.1.3`.
