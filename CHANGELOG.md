@@ -4,6 +4,23 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [otelcask 0.1.7, oteldove 0.4.1, otelhail 0.1.4, otelmemo 0.4.2, otelmoor 0.1.3, otelresil 0.3.2, oteltick 0.1.3, oteltide 0.1.2, oteltrans 0.5.1, telemetry 0.11.1] - 2026-12-29
+
+Released as `otelcask/v0.1.7`, `oteldove/v0.4.1`, `otelhail/v0.1.4`, `otelmemo/v0.4.2`, `otelmoor/v0.1.3`, `otelresil/v0.3.2`, `oteltick/v0.1.3`, `oteltide/v0.1.2`, `oteltrans/v0.5.1`, `telemetry/v0.11.1`.
+
+### Dependencies
+
+- [`otelcask`](https://github.com/luminyra/obs/compare/otelcask/v0.1.6...otelcask/v0.1.7) updates its Go module dependencies, including `cask v0.8.1`, `obs/telemetry v0.11.0`.
+- [`oteldove`](https://github.com/luminyra/obs/compare/oteldove/v0.4.0...oteldove/v0.4.1) updates its Go module dependencies, including `obs/telemetry v0.11.0`.
+- [`otelhail`](https://github.com/luminyra/obs/compare/otelhail/v0.1.3...otelhail/v0.1.4) updates its Go module dependencies, including `obs/telemetry v0.11.0`.
+- [`otelmemo`](https://github.com/luminyra/obs/compare/otelmemo/v0.4.1...otelmemo/v0.4.2) updates its Go module dependencies, including `memo v0.9.4`, `obs/telemetry v0.11.0`.
+- [`otelmoor`](https://github.com/luminyra/obs/compare/otelmoor/v0.1.2...otelmoor/v0.1.3) updates its Go module dependencies, including `moor v0.4.2`, `obs/telemetry v0.11.0`.
+- [`otelresil`](https://github.com/luminyra/obs/compare/otelresil/v0.3.1...otelresil/v0.3.2) updates its Go module dependencies, including `obs/telemetry v0.11.0`, `resil v0.8.1`.
+- [`oteltick`](https://github.com/luminyra/obs/compare/oteltick/v0.1.2...oteltick/v0.1.3) updates its Go module dependencies, including `obs/telemetry v0.11.0`.
+- [`oteltide`](https://github.com/luminyra/obs/compare/oteltide/v0.1.1...oteltide/v0.1.2) updates its Go module dependencies, including `obs/telemetry v0.11.0`, `tide v0.5.0`.
+- [`oteltrans`](https://github.com/luminyra/obs/compare/oteltrans/v0.5.0...oteltrans/v0.5.1) updates its Go module dependencies, including `disc v0.6.0`, `mint v0.2.1`, `obs/otelresil v0.3.1`, `obs/telemetry v0.11.0`.
+- [`telemetry`](https://github.com/luminyra/obs/compare/telemetry/v0.11.0...telemetry/v0.11.1) updates its Go module dependencies, including `sl v0.7.1`, `veto v0.4.1`.
+
 ## [telemetry 0.11.0, oteldove 0.4.0, otelcask 0.1.6] - 2026-12-27
 
 Released as `telemetry/v0.11.0`, `oteldove/v0.4.0`, `otelcask/v0.1.6`.
