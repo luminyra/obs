@@ -45,7 +45,7 @@ type ClientConfig struct {
 
 // Client returns the options of a connection to another Luminyra service,
 // for rpc.Dial or the Connect of a service's SDK, such as
-// github.com/luminyra/ward/sdk. Every call gets a client span that continues
+// github.com/luminyra/ward/sdk/go. Every call gets a client span that continues
 // the caller's trace and carries it to the server, a deadline when it has
 // none, retries of idempotent methods and a circuit breaker, outermost in
 // that order, so that the deadline bounds the retries and the breaker
