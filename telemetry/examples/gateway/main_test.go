@@ -164,7 +164,7 @@ func assertRPCMetrics(t *testing.T, metrics metricdata.ResourceMetrics) {
 			if method.AsString() != "grpc.health.v1.Health/Check" {
 				t.Errorf("unexpected RPC method label: %s", method.AsString())
 			}
-			status, _ := point.Attributes.Value(attribute.Key("rpc.response.status_code"))
+			status, _ := point.Attributes.Value(attribute.Key("rpc.status_code"))
 			statuses[status.AsString()] += point.Count
 		}
 		if len(statuses) != 2 || statuses["OK"] != 1 || statuses["UNAVAILABLE"] != 1 {

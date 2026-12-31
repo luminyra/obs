@@ -24,14 +24,39 @@ import (
 //
 // The span carries server.address and server.port, which come from the Host
 // header. The metrics do not: a client chooses the header, so each value it
-// made up would add a time series.
+// made up would add a time series. The span's url.query has the names of the
+// query's parameters, but not their values, which may be credentials.
 func (ins *Instruments) HTTP(next http.Handler) http.Handler {
 	opts := append(ins.httpOptions(), otelhttp.WithSpanNameFormatter(spanName),
 		otelhttp.WithMeterProvider(serverMeterProvider{ins.meterProvider()}))
-	instrumented := otelhttp.NewHandler(next, "http.server", opts...)
+	instrumented := otelhttp.NewHandler(restoreQuery(next), "http.server", opts...)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), routeKey{}, new(atomic.Pointer[string]))
-		instrumented.ServeHTTP(w, r.WithContext(ctx))
+		if r.URL == nil || r.URL.RawQuery == "" {
+			instrumented.ServeHTTP(w, r.WithContext(context.WithValue(ctx, receivedURLKey{}, (*url.URL)(nil))))
+			return
+		}
+		shown := r.WithContext(context.WithValue(ctx, receivedURLKey{}, r.URL))
+		u := *r.URL
+		u.RawQuery = redactQuery(u.RawQuery)
+		shown.URL = &u
+		instrumented.ServeHTTP(w, shown)
+	})
+}
+
+// receivedURLKey is the context key of the URL that HTTP hides the query of
+// from the instrumentation, a *url.URL, or nil without a query.
+type receivedURLKey struct{}
+
+// restoreQuery puts the real URL back before the request reaches next. The
+// request is the instrumentation's copy, which has to stay the same one, as
+// ServeMux sets its Pattern.
+func restoreQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, _ := r.Context().Value(receivedURLKey{}).(*url.URL); u != nil {
+			r.URL = u
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

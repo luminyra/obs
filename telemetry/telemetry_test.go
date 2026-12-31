@@ -378,8 +378,35 @@ func TestHTTPMetricsIgnoreHost(t *testing.T) {
 			}
 		}
 	}
-	if checked != 3 {
-		t.Errorf("checked %d metrics, want the duration and both body sizes", checked)
+	if checked != 1 {
+		t.Errorf("checked %d metrics, want the duration", checked)
+	}
+}
+
+// The values of a query may be credentials, such as the code of a sign-in.
+func TestHTTPRedactsQuery(t *testing.T) {
+	tel, spans, _ := recorded(t)
+	mux := http.NewServeMux()
+	var got string
+	mux.HandleFunc("GET /callback/{app}", func(_ http.ResponseWriter, r *http.Request) { got = r.URL.RawQuery })
+	for _, tt := range []struct{ query, want string }{
+		{"code=SECRET&state=SECRET&SECRET", "code=REDACTED&state=REDACTED&REDACTED"},
+		{"", ""},
+	} {
+		sent := httptest.NewRequest(http.MethodGet, "/callback/a?"+tt.query, nil)
+		tel.HTTP(mux).ServeHTTP(httptest.NewRecorder(), sent)
+		if got != tt.query || sent.URL.RawQuery != tt.query {
+			t.Errorf("the handler got %q of %q", got, tt.query)
+		}
+		ended := spans.Ended()
+		span := ended[len(ended)-1]
+		attrs := attribute.NewSet(span.Attributes()...)
+		if v, _ := attrs.Value("url.query"); v.AsString() != tt.want {
+			t.Errorf("url.query = %q, want %q", v.AsString(), tt.want)
+		}
+		if span.Name() != "GET /callback/{app}" || strings.Contains(fmt.Sprint(span.Attributes()), "SECRET") {
+			t.Errorf("span %s: %v", span.Name(), span.Attributes())
+		}
 	}
 }
 

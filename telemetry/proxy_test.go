@@ -154,13 +154,13 @@ func TestProxyRPC(t *testing.T) {
 
 	m := "rpc.method=orders.v1.Orders/Get"
 	assertSeries(t, proxySeries(t, reader, "rpc.server.call.duration"), map[string]float64{
-		m + ",rpc.response.status_code=OK,rpc.system.name=grpc":                                      1,
-		m + ",rpc.response.status_code=NOT_FOUND,rpc.system.name=grpc":                               1,
-		"error.type=UNAVAILABLE," + m + ",rpc.response.status_code=UNAVAILABLE,rpc.system.name=grpc": 1,
-		"error.type=canceled," + m + ",rpc.system.name=grpc":                                         1,
-		m + ",rpc.system.name=grpc":                                                                  1,
+		m + ",rpc.status_code=OK,rpc.system.name=grpc":                                      1,
+		m + ",rpc.status_code=NOT_FOUND,rpc.system.name=grpc":                               1,
+		"error.type=UNAVAILABLE," + m + ",rpc.status_code=UNAVAILABLE,rpc.system.name=grpc": 1,
+		"error.type=canceled," + m + ",rpc.system.name=grpc":                                1,
+		m + ",rpc.system.name=grpc":                                                         1,
 	})
-	ep := "proxy.upstream.cluster=orders,rpc.response.status_code=%s,rpc.system.name=grpc,server.address=10.0.3.7,server.port=9090"
+	ep := "proxy.upstream.cluster=orders,rpc.status_code=%s,rpc.system.name=grpc,server.address=10.0.3.7,server.port=9090"
 	assertSeries(t, proxySeries(t, reader, "rpc.client.call.duration"), map[string]float64{
 		fmt.Sprintf(ep, "OK"): 1,
 		"error.type=NOT_FOUND," + fmt.Sprintf(ep, "NOT_FOUND"):       1,

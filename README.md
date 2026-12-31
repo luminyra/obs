@@ -263,10 +263,10 @@ For a proxied gRPC call, name the route after the full method, such as `orders.v
 | --- | --- | --- |
 | `http.server.request.duration` | `http_server_request_duration_seconds` | `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
 | `http.server.active_requests` | `http_server_active_requests` | `http.request.method`, `http.route` |
-| `rpc.server.call.duration` | `rpc_server_call_duration_seconds` | `rpc.system.name`, `rpc.method`, `rpc.response.status_code`, `error.type` |
+| `rpc.server.call.duration` | `rpc_server_call_duration_seconds` | `rpc.system.name`, `rpc.method`, `rpc.status_code`, `error.type` |
 | `http.client.request.duration` | `http_client_request_duration_seconds` | `proxy.upstream.cluster`, `http.request.method`, `server.address`, `server.port`, `http.response.status_code`, `error.type` |
 | `http.client.active_requests` | `http_client_active_requests` | `proxy.upstream.cluster`, `server.address`, `server.port` |
-| `rpc.client.call.duration` | `rpc_client_call_duration_seconds` | `proxy.upstream.cluster`, `rpc.system.name`, `server.address`, `server.port`, `rpc.response.status_code`, `error.type` |
+| `rpc.client.call.duration` | `rpc_client_call_duration_seconds` | `proxy.upstream.cluster`, `rpc.system.name`, `server.address`, `server.port`, `rpc.status_code`, `error.type` |
 | `proxy.upstream.errors` | `proxy_upstream_errors_total` | `proxy.upstream.cluster`, `error.type` |
 | `proxy.upstream.retries` | `proxy_upstream_retries_total` | `proxy.upstream.cluster`, `error.type` |
 

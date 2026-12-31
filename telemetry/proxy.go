@@ -112,8 +112,8 @@ func methodIndex(method string) uint8 {
 //	http.server.active_requests   {request}  http.request.method, http.route
 //	http.client.request.duration  s          proxy.upstream.cluster, http.request.method, server.address, server.port, http.response.status_code, error.type
 //	http.client.active_requests   {request}  proxy.upstream.cluster, server.address, server.port
-//	rpc.server.call.duration      s          rpc.system.name, rpc.method, rpc.response.status_code, error.type
-//	rpc.client.call.duration      s          proxy.upstream.cluster, rpc.system.name, server.address, server.port, rpc.response.status_code, error.type
+//	rpc.server.call.duration      s          rpc.system.name, rpc.method, rpc.status_code, error.type
+//	rpc.client.call.duration      s          proxy.upstream.cluster, rpc.system.name, server.address, server.port, rpc.status_code, error.type
 //	proxy.upstream.errors         {error}    proxy.upstream.cluster, error.type
 //	proxy.upstream.retries        {retry}    proxy.upstream.cluster, error.type
 //
@@ -281,7 +281,7 @@ var grpcCodes = [...]string{
 func rpcAttrs(attrs []attribute.KeyValue, code int, errType ProxyErrorType, server bool) []attribute.KeyValue {
 	attrs = append(attrs, attribute.String("rpc.system.name", "grpc"))
 	if code >= 0 {
-		attrs = append(attrs, attribute.String("rpc.response.status_code", grpcCodes[code]))
+		attrs = append(attrs, attribute.String("rpc.status_code", grpcCodes[code]))
 	}
 	switch {
 	case errType != ProxyOK:

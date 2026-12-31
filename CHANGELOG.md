@@ -4,6 +4,20 @@ The root module, `telemetry`, `otelcask`, `oteldove`, `oteltrans`, `otelmemo`, `
 
 ## [Unreleased]
 
+## [telemetry 0.12.0] - 2027-01-01
+
+Released as `telemetry/v0.12.0`.
+
+### Changed
+
+- **Breaking:** telemetry: the metrics of gRPC calls, those of `ProxyMetrics` among them, have the status in `rpc.status_code` (`rpc_status_code` in Prometheus) instead of `rpc.response.status_code`, as the semantic conventions now name it. Change queries and dashboards that use it. `rpc.server.call.duration` and `rpc.client.call.duration` of `GRPCServerOption` and `GRPCDialOption` also have finer buckets.
+- telemetry: the body size metrics of `HTTP` and `HTTPTransport` are off by default. Name them in the environment variable `OTEL_GO_X_HTTP_METRICS_OPTIN`, for example `http.server.request.body.size,http.server.response.body.size`.
+- telemetry: server spans have `url.query`, with the names of the parameters and `REDACTED` for their values.
+
+### Dependencies
+
+- telemetry requires `otelhttp` and `otelgrpc` v0.73.0 and `sl` v0.7.2.
+
 ## [otelcask 0.1.7, oteldove 0.4.1, otelhail 0.1.4, otelmemo 0.4.2, otelmoor 0.1.3, otelresil 0.3.2, oteltick 0.1.3, oteltide 0.1.2, oteltrans 0.5.1, telemetry 0.11.1] - 2026-12-29
 
 Released as `otelcask/v0.1.7`, `oteldove/v0.4.1`, `otelhail/v0.1.4`, `otelmemo/v0.4.2`, `otelmoor/v0.1.3`, `otelresil/v0.3.2`, `oteltick/v0.1.3`, `oteltide/v0.1.2`, `oteltrans/v0.5.1`, `telemetry/v0.11.1`.
